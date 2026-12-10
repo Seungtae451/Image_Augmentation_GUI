@@ -23,10 +23,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import augment  # noqa: E402
+import augment_torch  # noqa: E402
 from dataset import Dataset, Exporter, Readers, encode_jpeg  # noqa: E402
 
 LOCK = threading.RLock()
-APP = {"ds": None, "cfg": dict(augment.PRESETS["sim"]), "top": None, "readers": Readers(), "job": Exporter(), "port": 0}
+APP = {"ds": None, "cfg": dict(augment.PRESETS["sim"]), "top": None, "readers": Readers(), "job": Exporter(), "port": 0,
+       "device": "cpu", "devices": [("cpu", "CPU (numpy)")]}
 
 
 def default_out(ds):
@@ -37,7 +39,8 @@ def state():
     ds = APP["ds"]
     return {"dataset": ds.summary() if ds else None, "cfg": APP["cfg"], "top": APP["top"],
             "ops": augment.enabled_ops(APP["cfg"]), "presets": augment.PRESETS, "limits": augment.LIMITS,
-            "job": APP["job"].state, "default_out": default_out(ds) if ds else "", "cpus": os.cpu_count() or 1}
+            "job": APP["job"].state, "default_out": default_out(ds) if ds else "", "cpus": os.cpu_count() or 1,
+            "device": APP["device"], "devices": APP["devices"]}
 
 
 def load(path):
@@ -52,7 +55,7 @@ def frame_jpeg(ep, cam, i, aug, variant, width):
     i = max(0, min(i, ds.length(ep) - 1))
     img = APP["readers"].get(str(path)).get(offset + i / ds.fps, ds.fps)
     if aug:
-        img = augment.augment_frame(img, APP["cfg"], variant, ep, ds.cam_index(cam), i, cam == APP["top"])
+        img = augment_torch.get_augmenter(APP["device"])(img, APP["cfg"], variant, ep, ds.cam_index(cam), i, cam == APP["top"])
     h, w = img.shape[:2]
     if width and w > width:
         nh = max(2, int(round(h * width / w)) // 2 * 2)
@@ -122,6 +125,13 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError("알 수 없는 카메라")
                         APP["top"] = req["top"]
                     return self.reply({"cfg": APP["cfg"], "top": APP["top"], "ops": augment.enabled_ops(APP["cfg"])})
+                if path == "/api/device":
+                    if APP["job"].state["running"]:
+                        raise ValueError("저장 중에는 장치를 바꿀 수 없습니다.")
+                    if req.get("device") not in [d for d, _ in APP["devices"]]:
+                        raise ValueError("알 수 없는 장치")
+                    APP["device"] = req["device"]
+                    return self.reply({"device": APP["device"]})
                 if path == "/api/export":
                     ds = APP["ds"]
                     if ds is None:
@@ -134,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
                     crf = max(0, min(int(req.get("crf", 30)), 51))
                     out = (req.get("out") or "").strip() or default_out(ds)
                     APP["job"].start(ds, dict(APP["cfg"]), out, variants, workers, codec, crf, APP["top"],
-                                     overwrite=bool(req.get("overwrite")))
+                                     overwrite=bool(req.get("overwrite")), device=APP["device"])
                     return self.reply(APP["job"].state)
                 if path == "/api/stop":
                     APP["job"].stop()
@@ -158,6 +168,8 @@ def main():
     parser.add_argument("--crf", type=int, default=30)
     parser.add_argument("--top-camera", help="camera that gets the top-camera-only augmentations (default: guessed)")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--device", default="auto",
+                        help="auto (GPU if PyTorch + CUDA work, else CPU) / cpu / cuda:0 / cuda:1 ... ; preview and export use it")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.selftest:
@@ -175,17 +187,21 @@ def main():
         top = args.top_camera or ds.top
         print(f"{ds.root}: {len(ds.episodes)} episodes, cameras {ds.cams} (top: {top})")
         print("augmentations:", ", ".join(augment.enabled_ops(cfg)) or "none", "| mode:", cfg["mode"], "| seed:", cfg["seed"])
+        device = augment_torch.resolve(args.device)
+        print("device:", dict(augment_torch.devices()).get(device, device))
         job = Exporter()
         job.run_blocking(ds, cfg, args.out or default_out(ds), args.variants, args.workers, args.codec, args.crf, top,
-                         overwrite=args.overwrite)
+                         overwrite=args.overwrite, device=device)
         print("saved:", *job.state["outputs"], sep="\n  ")
         return None
+    APP["devices"] = augment_torch.devices()
+    APP["device"] = augment_torch.resolve(args.device)
     if args.dataset:
         load(args.dataset)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     APP["port"] = server.server_address[1]
     url = f"http://127.0.0.1:{APP['port']}/"
-    print(f"Image Augmentation GUI: {url}  (loopback only)")
+    print(f"Image Augmentation GUI: {url}  (loopback only)  device: {dict(APP['devices']).get(APP['device'])}")
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
     try:

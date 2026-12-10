@@ -25,6 +25,9 @@ offline to the camera videos of a local LeRobot dataset, with a preview, and sav
 - Deps: numpy + PyAV + pyarrow only (no OpenCV/Pillow: JPEG preview via PyAV's mjpeg encoder). Wheels vendored for
   cp312 / x86_64 with uv, as in Supermimic_GUI, so setup needs no package index. Python 3.12 itself is not vendored.
 - Server: stdlib http.server on 127.0.0.1, Host check (DNS rebinding), JSON POST only, as in subtask_labeling_gui.
+- GPU: optional PyTorch path (augment_torch.py) mirrors every op; plans come from the same numpy make_plan, so only the
+  noise pattern and ±1 rounding differ from CPU. Preview and export share one device setting (parity kept).
+  torch installed by setup.sh only when nvidia-smi works (cu12 = torch 2.10.0 if driver < 580, else latest), not vendored (~3 GB).
 - Export parallelism: processes per video file; spare cores become threads inside a file (numpy releases the GIL).
 
 ## Open risks
