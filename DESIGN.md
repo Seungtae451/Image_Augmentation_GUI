@@ -29,6 +29,17 @@ offline to the camera videos of a local LeRobot dataset, with a preview, and sav
   noise pattern and ±1 rounding differ from CPU. Preview and export share one device setting (parity kept).
   torch installed by setup.sh only when nvidia-smi works (cu12 = torch 2.10.0 if driver < 580, else latest), not vendored (~3 GB).
 - Export parallelism: processes per video file; spare cores become threads inside a file (numpy releases the GIL).
+- Object colour/pattern (paper's in-sim cloth LAB remap / texture swap, approximated on recordings): SAM 2.1 video
+  tracking via transformers Sam2VideoModel streaming API (memory does not grow with length), prompted by clicks or by a
+  Grounding DINO box from a text prompt; forward then backward from the prompted frame. Masks per (camera, episode) in
+  `<dataset>_masks/` as packbits npz (dataset never written). Recolour in CIE LAB inside the feathered mask keeping the
+  original L detail (folds/shadows); pattern = stripes/checker/dots anchored to the mask centroid (no surface
+  parameterisation, so it does not fold with the cloth). The draw is shared by all cameras. Applied first (on the
+  original frame, where the mask is valid), then the usual ops. GPU path calls the same numpy recolour on the bbox, so
+  CPU == GPU. Models load from local `models/` only (download_models.sh, HF_ENDPOINT, or copy) — never the network.
+  No shape change (would break action/image consistency).
 
 ## Open risks
 Not yet run on a real LeRobot dataset from the folding task (fake v2.1/v3 datasets in selftest.py, incl. AV1).
+Object masks tested only with a randomly initialised SAM 2 model and a stubbed detector (no Hugging Face access in the
+build environment); real SAM 2.1 / Grounding DINO weights and GPU speed not yet checked.

@@ -217,6 +217,23 @@ def transcode_file(task):
     queue, stop = _WORKER.get("queue"), _WORKER.get("stop")
     cfg, fps, spans = task["cfg"], task["fps"], task["spans"]
     augment_frame = augment_torch.get_augmenter(task.get("device", "cpu"))
+    store = None
+    if task.get("mask_dir") and augment.uses_masks(cfg):
+        from objects import MaskStore
+        store = MaskStore(task["mask_dir"])
+    mask_cache = {}
+
+    def mask_for(ep, idx, shape):
+        if store is None:
+            return None
+        if ep not in mask_cache:
+            mask_cache.clear()  # spans are in order: keep one episode in memory
+            mask_cache[ep] = store.load(task["cam"], ep)
+        m = mask_cache[ep]
+        if m is None or idx >= len(m) or m.shape[1:] != shape[:2]:
+            return None
+        return m[idx]
+
     tmp = Path(task["out"] + ".tmp.mp4")
     tmp.parent.mkdir(parents=True, exist_ok=True)
     rate = Fraction(fps).limit_denominator(1001)
@@ -263,7 +280,7 @@ def transcode_file(task):
                 last_pts = pts
                 img = fr.to_ndarray(format="rgb24")
                 pending.append((pts, pool.submit(augment_frame, img, cfg, task["variant"], ep,
-                                                  task["cam_idx"], idx, task["is_top"])))
+                                                  task["cam_idx"], idx, task["is_top"], mask_for(ep, idx, img.shape))))
                 while len(pending) > 2 * threads:
                     emit(pending.popleft())
             while pending:
@@ -290,7 +307,7 @@ class Exporter:
         if self.stop_event is not None:
             self.stop_event.set()
 
-    def start(self, ds, cfg, out_root, variants, workers, codec, crf, top, overwrite=False, device="cpu"):
+    def start(self, ds, cfg, out_root, variants, workers, codec, crf, top, overwrite=False, device="cpu", mask_dir=None):
         if self.state["running"]:
             raise ValueError("이미 저장 중입니다.")
         out_root = Path(out_root).expanduser().resolve()
@@ -304,7 +321,7 @@ class Exporter:
         self.state = {"running": True, "done": 0, "total": total, "message": "준비 중", "error": None,
                       "outputs": [str(p) for p in names], "started": time.time()}
         self.state["device"] = device
-        args = (ds, cfg, names, workers, codec, crf, top, device)
+        args = (ds, cfg, names, workers, codec, crf, top, device, str(mask_dir) if mask_dir else None)
         threading.Thread(target=self._run, args=args, daemon=True).start()
 
     def run_blocking(self, *args, quiet=False, **kw):
@@ -322,7 +339,7 @@ class Exporter:
         if self.state["error"]:
             raise RuntimeError(self.state["error"])
 
-    def _run(self, ds, cfg, names, workers, codec, crf, top, device):
+    def _run(self, ds, cfg, names, workers, codec, crf, top, device, mask_dir):
         queue, self.stop_event = self.ctx.Queue(), self.ctx.Event()
         stop_drain = threading.Event()
 
@@ -353,7 +370,8 @@ class Exporter:
                     rel = Path(path).relative_to(ds.root)
                     tasks.append({"src": path, "out": str(partial / rel), "cfg": cfg, "fps": ds.fps, "spans": spans,
                                   "variant": v, "cam_idx": ds.cam_index(cam), "is_top": cam == top,
-                                  "encoder": enc[cam], "crf": crf, "device": device})
+                                  "encoder": enc[cam], "crf": crf, "device": device,
+                                  "cam": cam, "mask_dir": mask_dir})
             self.state["message"] = "영상 증강/인코딩 중"
             for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
                 os.environ[var] = "1"  # inherited by the worker processes: one thread each, the pool uses the cores
@@ -373,7 +391,7 @@ class Exporter:
                     fut.result()
             for v, root in enumerate(names):
                 partial = Path(str(root) + ".partial")
-                self._finish_meta(ds, partial, cfg, v, enc, crf, top, device)
+                self._finish_meta(ds, partial, cfg, v, enc, crf, top, device, mask_dir)
                 if root.exists():
                     shutil.rmtree(root)
                 os.replace(partial, root)
@@ -389,7 +407,7 @@ class Exporter:
             self.state["running"] = False
 
     @staticmethod
-    def _finish_meta(ds, root, cfg, variant, enc, crf, top, device):
+    def _finish_meta(ds, root, cfg, variant, enc, crf, top, device, mask_dir=None):
         info_path = root / "meta" / "info.json"
         info = json.loads(info_path.read_text(encoding="utf-8"))
         names = {"libsvtav1": "av1", "libx264": "h264", "libx265": "hevc"}
@@ -404,4 +422,10 @@ class Exporter:
                   "operations": augment.enabled_ops(cfg), "encoders": enc, "crf": crf,
                   "reference": "Learning to Fold (LeHome Challenge 2026), IliaLarchenko/lehome_solution",
                   "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if augment.uses_masks(cfg):
+            from objects import MaskStore
+            have = MaskStore(mask_dir).status(ds) if mask_dir else {c: [] for c in ds.cams}
+            record["object_masks"] = {"dir": mask_dir, "episodes_with_mask": {c: len(v) for c, v in have.items()},
+                                      "episodes": len(ds.episodes),
+                                      "note": "episodes/cameras without a mask get no object colour/pattern change"}
         (root / "meta" / "augmentation.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")

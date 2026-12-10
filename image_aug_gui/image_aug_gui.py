@@ -24,11 +24,14 @@ sys.path.insert(0, str(HERE))
 
 import augment  # noqa: E402
 import augment_torch  # noqa: E402
+import objects  # noqa: E402
 from dataset import Dataset, Exporter, Readers, encode_jpeg  # noqa: E402
 
 LOCK = threading.RLock()
 APP = {"ds": None, "cfg": dict(augment.PRESETS["sim"]), "top": None, "readers": Readers(), "job": Exporter(), "port": 0,
-       "device": "cpu", "devices": [("cpu", "CPU (numpy)")]}
+       "device": "cpu", "devices": [("cpu", "CPU (numpy)")], "store": None, "mask_dir": None,
+       "tracker": objects.Tracker(), "maskjob": None}
+APP["maskjob"] = objects.MaskJob(APP["tracker"])
 
 
 def default_out(ds):
@@ -40,22 +43,52 @@ def state():
     return {"dataset": ds.summary() if ds else None, "cfg": APP["cfg"], "top": APP["top"],
             "ops": augment.enabled_ops(APP["cfg"]), "presets": augment.PRESETS, "limits": augment.LIMITS,
             "job": APP["job"].state, "default_out": default_out(ds) if ds else "", "cpus": os.cpu_count() or 1,
-            "device": APP["device"], "devices": APP["devices"]}
+            "device": APP["device"], "devices": APP["devices"], "masks": mask_state()}
+
+
+def mask_state():
+    ds, store = APP["ds"], APP["store"]
+    return {"dir": str(store.root) if store else "", "have": store.status(ds) if ds and store else {},
+            "models": APP["tracker"].info(), "job": APP["maskjob"].state, "needed": augment.uses_masks(APP["cfg"])}
 
 
 def load(path):
     ds = Dataset(path)
     APP["ds"], APP["top"], APP["readers"] = ds, ds.top, Readers()
+    APP["store"] = objects.MaskStore(APP["mask_dir"] or objects.default_mask_dir(ds.root))
     return state()
 
 
-def frame_jpeg(ep, cam, i, aug, variant, width):
+def frame_mask(ep, cam, i):
+    store = APP["store"]
+    masks = store.load(cam, ep) if store else None
+    return masks[i] if masks is not None and i < len(masks) else None
+
+
+def overlay(img, mask):
+    """Object mask shown on the original: tinted inside, bright outline."""
+    import numpy as np
+    if mask is None or mask.shape != img.shape[:2]:
+        return img
+    out = img.astype(np.float32)
+    out[mask] = out[mask] * 0.55 + np.array([255, 60, 200], np.float32) * 0.45
+    edge = mask ^ (np.roll(mask, 1, 0) & np.roll(mask, -1, 0) & np.roll(mask, 1, 1) & np.roll(mask, -1, 1))
+    edge &= mask
+    out[edge] = (255, 255, 0)
+    return out.astype(np.uint8)
+
+
+def frame_jpeg(ep, cam, i, aug, variant, width, show_mask=False):
     ds = APP["ds"]
     path, offset, _ = ds.video(ep, cam)
     i = max(0, min(i, ds.length(ep) - 1))
     img = APP["readers"].get(str(path)).get(offset + i / ds.fps, ds.fps)
     if aug:
-        img = augment_torch.get_augmenter(APP["device"])(img, APP["cfg"], variant, ep, ds.cam_index(cam), i, cam == APP["top"])
+        mask = frame_mask(ep, cam, i) if augment.uses_masks(APP["cfg"]) else None
+        img = augment_torch.get_augmenter(APP["device"])(img, APP["cfg"], variant, ep, ds.cam_index(cam), i, cam == APP["top"],
+                                                         mask)
+    elif show_mask:
+        img = overlay(img, frame_mask(ep, cam, i))
     h, w = img.shape[:2]
     if width and w > width:
         nh = max(2, int(round(h * width / w)) // 2 * 2)
@@ -96,11 +129,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(state())
             elif url.path == "/api/job":
                 self.reply(APP["job"].state)
+            elif url.path == "/api/masks":
+                self.reply(mask_state())
             elif url.path == "/api/frame":
                 if APP["ds"] is None:
                     raise ValueError("데이터셋을 먼저 불러오세요.")
                 body = frame_jpeg(int(q["ep"]), q["cam"], int(q.get("i", 0)), q.get("aug") == "1",
-                                  int(q.get("v", 0)), int(q.get("w", 0)))
+                                  int(q.get("v", 0)), int(q.get("w", 0)), q.get("mask") == "1")
                 self.send(body, "image/jpeg")
             else:
                 self.reply({"error": "Not found"}, 404)
@@ -144,14 +179,56 @@ class Handler(BaseHTTPRequestHandler):
                     crf = max(0, min(int(req.get("crf", 30)), 51))
                     out = (req.get("out") or "").strip() or default_out(ds)
                     APP["job"].start(ds, dict(APP["cfg"]), out, variants, workers, codec, crf, APP["top"],
-                                     overwrite=bool(req.get("overwrite")), device=APP["device"])
+                                     overwrite=bool(req.get("overwrite")), device=APP["device"],
+                                     mask_dir=APP["store"].root if APP["store"] else None)
                     return self.reply(APP["job"].state)
+                if path.startswith("/api/mask/"):
+                    return self.reply(mask_post(path[len("/api/mask/"):], req))
                 if path == "/api/stop":
                     APP["job"].stop()
                     return self.reply(APP["job"].state)
             self.reply({"error": "Not found"}, 404)
         except Exception as exc:  # noqa: BLE001 - shown in the page
             self.reply({"error": f"{type(exc).__name__}: {exc}"}, 400)
+
+
+def mask_post(action, req):
+    ds, store, job = APP["ds"], APP["store"], APP["maskjob"]
+    if ds is None:
+        raise ValueError("데이터셋을 먼저 불러오세요.")
+    if action == "stop":
+        job.stop()
+    elif action == "delete":
+        store.delete(req["cam"], int(req["ep"]))
+    elif action in ("track", "batch"):
+        text = (req.get("text") or "").strip()
+        threshold = max(0.05, min(float(req.get("threshold", 0.35)), 0.95))
+        if action == "track":
+            cam, ep = req["cam"], int(req["ep"])
+            if cam not in ds.cams or ep not in ds.episodes:
+                raise ValueError("알 수 없는 카메라/에피소드")
+            if text:
+                prompt = {"text": text, "threshold": threshold, "frame": int(req.get("frame", 0))}
+            else:
+                pts = [[float(x), float(y), 1 if int(lab) else 0] for x, y, lab in req.get("points") or []]
+                if not any(p[2] for p in pts):
+                    raise ValueError("물체 위를 한 번 이상 클릭하세요 (Shift+클릭은 '여기는 아님').")
+                prompt = {"points": pts, "norm": True, "frame": int(req.get("frame", 0))}
+            job.start(ds, store, [(ep, cam)], prompt, overwrite=True)
+        else:
+            if not text:
+                raise ValueError("찾을 물체 이름을 영어로 입력하세요 (예: cloth).")
+            cams = [c for c in req.get("cams") or [] if c in ds.cams]
+            if not cams:
+                raise ValueError("카메라를 하나 이상 고르세요.")
+            eps = sorted(ds.episodes) if req.get("episodes", "all") == "all" else [int(e) for e in req["episodes"]
+                                                                                      if int(e) in ds.episodes]
+            items = [(e, c) for e in eps for c in cams]
+            job.start(ds, store, items, {"text": text, "threshold": threshold, "frame": 0},
+                      overwrite=bool(req.get("overwrite")))
+    else:
+        raise ValueError("Not found")
+    return mask_state()
 
 
 def main():
@@ -170,11 +247,17 @@ def main():
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--device", default="auto",
                         help="auto (GPU if PyTorch + CUDA work, else CPU) / cpu / cuda:0 / cuda:1 ... ; preview and export use it")
+    parser.add_argument("--mask-dir", help="object masks folder (default <dataset>_masks next to the dataset)")
+    parser.add_argument("--models-dir", help="SAM 2 / Grounding DINO model folders (default <repo>/models)")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     if args.selftest:
         import selftest
         return selftest.run()
+    if args.models_dir:
+        APP["tracker"] = objects.Tracker(args.models_dir)
+        APP["maskjob"] = objects.MaskJob(APP["tracker"])
+    APP["mask_dir"] = args.mask_dir
     if args.export:
         if not args.dataset:
             parser.error("--export needs --dataset")
@@ -189,9 +272,13 @@ def main():
         print("augmentations:", ", ".join(augment.enabled_ops(cfg)) or "none", "| mode:", cfg["mode"], "| seed:", cfg["seed"])
         device = augment_torch.resolve(args.device)
         print("device:", dict(augment_torch.devices()).get(device, device))
+        mask_dir = Path(args.mask_dir) if args.mask_dir else objects.default_mask_dir(ds.root)
+        if augment.uses_masks(cfg):
+            have = objects.MaskStore(mask_dir).status(ds)
+            print(f"object masks: {mask_dir}  " + ", ".join(f"{c}: {len(v)}/{len(ds.episodes)}" for c, v in have.items()))
         job = Exporter()
         job.run_blocking(ds, cfg, args.out or default_out(ds), args.variants, args.workers, args.codec, args.crf, top,
-                         overwrite=args.overwrite, device=device)
+                         overwrite=args.overwrite, device=device, mask_dir=mask_dir)
         print("saved:", *job.state["outputs"], sep="\n  ")
         return None
     APP["devices"] = augment_torch.devices()

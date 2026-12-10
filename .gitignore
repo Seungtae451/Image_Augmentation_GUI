@@ -3,3 +3,5 @@
 __pycache__/
 *.pyc
 *_aug/
+models/
+*_masks/

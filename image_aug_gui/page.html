@@ -73,6 +73,16 @@ section.side{background:var(--panel);border-left:1px solid var(--line);overflow:
 #jobmsg.err{color:var(--bad)}#jobmsg.good{color:var(--ok)}
 .save{padding:12px 14px 16px;display:flex;flex-direction:column;gap:8px}
 .save .f{grid-template-columns:110px 1fr}
+.pair figure.clickable{cursor:crosshair;outline:2px dashed #ff4fc8;outline-offset:-2px}
+.dot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #fff;background:#3fb68b;pointer-events:none;box-shadow:0 0 3px #000}
+.dot.neg{background:#ef6a6a}
+#mstat{font-size:12px;color:var(--mute);line-height:1.5}
+#mstat b{color:var(--text);font-weight:600}
+#mstat .bad{color:var(--warn)}
+#mcams{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px;color:var(--mute)}
+#mcams label{display:flex;gap:4px;align-items:center;cursor:pointer}
+#maskmsg{font-size:12px;color:var(--mute);word-break:break-all}
+#maskmsg.err{color:var(--bad)}#maskmsg.good{color:var(--ok)}
 @media(max-width:1200px){main{grid-template-columns:200px minmax(0,1fr) 340px}}
 </style></head>
 <body><div id="app">
@@ -124,6 +134,23 @@ section.side{background:var(--panel);border-left:1px solid var(--line);overflow:
   </div>
   <div class="h">증강 방법 <span id="ops"></span></div>
   <div class="box" id="groups"></div>
+  <div class="h">객체 마스크 (SAM 2) <span id="mcount"></span></div>
+  <div class="box" id="maskbox">
+   <div id="mstat">확인 중…</div>
+   <div class="note">객체 색/무늬 바꾸기는 마스크가 있는 에피소드·카메라에만 적용됩니다. 마스크는 원본 옆 폴더에 저장되고 원본은 바뀌지 않습니다.</div>
+   <div id="mcams"></div>
+   <div class="row"><input id="mtext" placeholder="찾을 물체 (영어), 예: cloth" spellcheck="false" style="flex:1">
+    <input type="number" id="mthr" min="0.05" max="0.95" step="0.05" value="0.35" title="검출 기준 (낮을수록 잘 찾지만 오검출 증가)" style="width:64px"></div>
+   <div class="row"><button id="mtrack1" style="flex:1" title="텍스트로 이 에피소드의 선택한 카메라 마스크 만들기">이 에피소드</button>
+    <button id="mtrackall" style="flex:1" title="텍스트로 모든 에피소드의 선택한 카메라 마스크 만들기 (이미 있는 것은 건너뜀)">전체 에피소드</button></div>
+   <label class="row" style="font-size:12px;color:var(--mute)"><input type="checkbox" id="moverwrite">전체: 이미 만든 마스크도 다시 만들기</label>
+   <div class="row"><button id="mclick" title="원본 화면에서 물체를 클릭 (Shift+클릭 = 여기는 아님)">클릭으로 지정</button>
+    <button id="mtrackpts" disabled>클릭한 점으로 추적</button><button id="mclear" disabled>점 지우기</button></div>
+   <div class="row"><label class="row" style="font-size:12px;color:var(--mute)"><input type="checkbox" id="mshow" checked>원본에 마스크 표시</label>
+    <button id="mdel" style="margin-left:auto" title="이 에피소드의 선택한 카메라 마스크 삭제">이 에피소드 마스크 삭제</button></div>
+   <div class="row"><div class="prog" style="flex:1"><i id="mprog"></i></div><button id="mstop" disabled>중지</button></div>
+   <div id="maskmsg"></div>
+  </div>
   <div class="h">증강 영상 저장</div>
   <div class="save">
    <div class="f"><span>출력 폴더</span><input id="out" spellcheck="false"></div>
@@ -162,8 +189,14 @@ const GROUPS = [
  {name:"Cutout (사각형 지우기)", note:"회색 사각형 1개", on:c=>c.cutout_prob>0&&c.cutout_max_area>0, off:{cutout_prob:0}, def:{cutout_prob:.3,cutout_max_area:.1}, fields:[
   ["cutout_prob","적용 확률",0,1,.05],["cutout_max_area","최대 면적 비율",0,.9,.01]]},
  {name:"카메라 드롭아웃", note:"Top 제외, 화면 전체 회색", on:c=>c.cam_dropout_prob>0, off:{cam_dropout_prob:0}, def:{cam_dropout_prob:.05}, fields:[["cam_dropout_prob","확률",0,1,.01]]},
+ {name:"객체 색 바꾸기", note:"마스크 필요 · LAB", on:c=>c.obj_color_prob>0, off:{obj_color_prob:0}, def:{obj_color_prob:.5,obj_hue_deg:180,obj_chroma_range:.3,obj_light_range:.15,obj_tint:20}, fields:[
+  ["obj_color_prob","적용 확률",0,1,.05],["obj_hue_deg","색상 회전 ±도",0,180,1],["obj_chroma_range","채도 배율 ±",0,.9,.01],
+  ["obj_light_range","밝기 ±",0,.5,.01],["obj_tint","색 덧칠 (LAB)",0,60,1],["obj_feather","경계 흐림 (224px)",0,5,.1]]},
+ {name:"객체 무늬 바꾸기", note:"마스크 필요 · 줄/체크/점", on:c=>c.obj_pattern_prob>0, off:{obj_pattern_prob:0}, def:{obj_pattern_prob:.3,obj_pattern_scale:12}, fields:[
+  ["obj_pattern_prob","적용 확률",0,1,.05],["obj_pattern_scale","무늬 크기 (224px)",2,80,1],["obj_feather","경계 흐림 (224px)",0,5,.1]]},
 ];
-const S = {ds:null, cfg:null, presets:{}, top:null, ep:null, i:0, playing:false, lastOn:{}, cfgTimer:null, ver:0};
+const S = {ds:null, cfg:null, presets:{}, top:null, ep:null, i:0, playing:false, lastOn:{}, cfgTimer:null, ver:0,
+           masks:null, clickMode:false, pts:[], ptsCam:null, ptsFrame:0, mcamsTouched:false};
 const $ = id => document.getElementById(id);
 function toast(msg, kind=""){ const t=$("toast"); t.textContent=msg; t.className=kind; }
 async function api(path, body){
@@ -214,7 +247,8 @@ function syncForm(except){
 function pushCfg(){
   clearTimeout(S.cfgTimer);
   S.cfgTimer=setTimeout(async()=>{
-    try{ const r=await api("/api/config",{cfg:S.cfg, top:S.top}); S.ver++; S.cfg=r.cfg; syncForm(document.activeElement); $("ops").textContent=r.ops.length?r.ops.length+"개 켜짐":"모두 꺼짐"; refresh(); }
+    try{ const r=await api("/api/config",{cfg:S.cfg, top:S.top}); S.ver++; S.cfg=r.cfg; syncForm(document.activeElement); $("ops").textContent=r.ops.length?r.ops.length+"개 켜짐":"모두 꺼짐"; refresh();
+      if(r.ops.some(o=>o.startsWith("object"))&&S.masks&&!Object.values(S.masks.have).some(v=>v.length)) toast("객체 색/무늬는 마스크가 있는 영상에만 보입니다 (오른쪽 '객체 마스크')"); }
     catch(e){ toast(e.message,"err"); }
   },120);
 }
@@ -228,7 +262,7 @@ function applyState(st){
   S.presets=st.presets; S.cfg=st.cfg; S.top=st.top;
   $("device").innerHTML=st.devices.map(([id,label])=>`<option value="${esc(id)}" ${id===st.device?"selected":""}>${esc(label)}</option>`).join("");
   $("workers").max=st.cpus; if(!$("workers").dataset.touched) $("workers").value=Math.max(1,Math.floor(st.cpus/2));
-  showJob(st.job);
+  showJob(st.job); showMasks(st.masks);
   syncForm(); $("ops").textContent=st.ops.length?st.ops.length+"개 켜짐":"모두 꺼짐";
   if(!st.dataset) return;
   S.ds=st.dataset; $("path").value=S.ds.root; if(!$("out").dataset.touched) $("out").value=st.default_out;
@@ -242,6 +276,7 @@ function applyState(st){
     d.onclick=()=>selectEp(e.ep); eps.appendChild(d);
   });
   $("empty").hidden=true; $("grid").hidden=false; $("player").hidden=false;
+  S.pts=[]; S.mcamsTouched=false; showMasks(st.masks);
   buildGrid(); selectEp(S.ds.episodes[0].ep);
 }
 function buildGrid(){
@@ -252,7 +287,33 @@ function buildGrid(){
     d.innerHTML=`<div class="title"><b>${esc(c)}</b>${c===S.top?'<span class="tag top">Top</span>':""}</div>
       <div class="pair ${both?"":"single"}">${both?`<figure><figcaption>원본</figcaption><img data-aug="0"></figure>`:""}<figure><figcaption>증강</figcaption><img data-aug="1"></figure></div>`;
     g.appendChild(d);
+    const fig=d.querySelector('img[data-aug="0"]'); if(fig) fig.parentElement.addEventListener("click", ev=>addPoint(ev, c, fig));
   });
+  drawPoints();
+}
+function imgBox(img){ // the picture inside an object-fit:contain <img>
+  const r=img.getBoundingClientRect(), ar=(img.naturalWidth||4)/(img.naturalHeight||3);
+  const w=Math.min(r.width, r.height*ar), h=w/ar; return {r, w, h, ox:(r.width-w)/2, oy:(r.height-h)/2};
+}
+function addPoint(ev, cam, img){
+  if(!S.clickMode) return;
+  const b=imgBox(img), x=(ev.clientX-b.r.left-b.ox)/b.w, y=(ev.clientY-b.r.top-b.oy)/b.h;
+  if(x<0||x>1||y<0||y>1) return;
+  if(S.ptsCam!==cam||S.ptsFrame!==S.i||S.ptsEp!==S.ep){ S.pts=[]; S.ptsCam=cam; S.ptsFrame=S.i; S.ptsEp=S.ep; }
+  S.pts.push([x,y,ev.shiftKey?0:1]); drawPoints();
+}
+function drawPoints(){
+  document.querySelectorAll(".dot").forEach(d=>d.remove());
+  document.querySelectorAll('#grid img[data-aug="0"]').forEach(img=>{
+    const cam=img.closest(".cam").dataset.cam; img.parentElement.classList.toggle("clickable", S.clickMode);
+    if(cam!==S.ptsCam||S.ep!==S.ptsEp||S.i!==S.ptsFrame) return;
+    const b=imgBox(img), fr=img.parentElement.getBoundingClientRect();
+    S.pts.forEach(([x,y,l])=>{ const d=document.createElement("i"); d.className="dot"+(l?"":" neg");
+      d.style.left=(b.r.left-fr.left+b.ox+x*b.w)+"px"; d.style.top=(b.r.top-fr.top+b.oy+y*b.h)+"px"; img.parentElement.appendChild(d); });
+  });
+  const has=S.pts.some(p=>p[2])&&S.ptsEp===S.ep;
+  $("mtrackpts").disabled=!has||(S.masks&&S.masks.job.running); $("mclear").disabled=!S.pts.length;
+  $("mtrackpts").textContent=has?`클릭한 점으로 추적 (${S.ptsCam.replace("observation.images.","")}, ${S.ptsFrame}번 프레임)`:"클릭한 점으로 추적";
 }
 function selectEp(ep){
   S.ep=ep; S.i=0;
@@ -260,7 +321,7 @@ function selectEp(ep){
   const e=S.ds.episodes.find(x=>x.ep===ep); $("scrub").max=e.length-1; $("scrub").value=0; refresh();
 }
 function frameUrl(cam, aug){
-  return `/api/frame?ep=${S.ep}&cam=${encodeURIComponent(cam)}&i=${S.i}&aug=${aug}&v=${$("pv").value||0}&w=${$("pw").value}&k=${S.ver}`;
+  return `/api/frame?ep=${S.ep}&cam=${encodeURIComponent(cam)}&i=${S.i}&aug=${aug}&v=${$("pv").value||0}&w=${$("pw").value}&mask=${$("mshow").checked?1:0}&k=${S.ver}`;
 }
 function refresh(){
   if(!S.ds||S.ep===null) return Promise.resolve();
@@ -273,7 +334,7 @@ function refresh(){
     loads.push(new Promise(res=>{ img.onload=res; img.onerror=()=>{ res(); }; }));
     img.src=url;
   });
-  return Promise.all(loads);
+  return Promise.all(loads).then(drawPoints);
 }
 async function play(){
   if(S.playing){ S.playing=false; $("play").textContent="▶"; return; }
@@ -305,6 +366,54 @@ function fmt(s){ s=Math.round(s); return s>=3600?`${Math.floor(s/3600)}시간 ${
 async function poll(){ try{ if(showJob(await api("/api/job"))) setTimeout(poll,1000); }catch(e){ setTimeout(poll,2000); } }
 function fillPv(){ const n=Math.max(1,Math.min(100,+$("variants").value||1)); const cur=$("pv").value;
   $("pv").innerHTML=Array.from({length:n},(_,k)=>`<option value="${k}">aug_${String(k).padStart(2,"0")}</option>`).join(""); $("pv").value=(cur!==""&&+cur<n)?cur:"0"; }
+
+function showMasks(m){
+  if(!m) return; const prev=S.masks; S.masks=m;
+  const md=m.models, st=$("mstat"); const parts=[];
+  if(!md.deps) parts.push(`<span class="bad">SAM 2 패키지 없음</span> (GPU PC에서 <span class="mono">bash scripts/setup.sh</span>)`);
+  parts.push(md.sam?`SAM 2: <b>${esc(md.sam)}</b>`:`<span class="bad">SAM 2 모델 없음</span> (<span class="mono">bash scripts/download_models.sh</span>)`);
+  parts.push(md.detector?`텍스트 검출: <b>${esc(md.detector)}</b>`:`<span class="bad">텍스트 검출 모델 없음</span> (클릭은 가능)`);
+  if(m.dir) parts.push(`저장 위치: <span class="mono">${esc(m.dir)}</span>`);
+  st.innerHTML=parts.join("<br>");
+  if(S.ds){
+    const box=$("mcams"); const checked=new Set([...box.querySelectorAll("input:checked")].map(x=>x.value));
+    if(!S.mcamsTouched||!box.children.length){ checked.clear(); checked.add(S.top); }
+    box.innerHTML=S.ds.cams.map(c=>`<label><input type="checkbox" value="${esc(c)}" ${checked.has(c)?"checked":""}>${esc(c.replace("observation.images.",""))} <span class="mono">${(m.have[c]||[]).length}/${S.ds.episodes.length}</span></label>`).join("");
+    const total=Object.values(m.have).reduce((a,v)=>a+v.length,0); $("mcount").textContent=total?`${total}개`:"";
+    document.querySelectorAll(".ep").forEach(d=>{ const n=S.ds.cams.filter(c=>(m.have[c]||[]).includes(+d.dataset.ep)).length;
+      let t=d.querySelector(".mk"); if(!t){ t=document.createElement("span"); t.className="mk len"; d.querySelector(".n").after(t); }
+      t.textContent=n?"◆".repeat(Math.min(n,4)):""; t.title=n?`마스크 ${n}개 카메라`:""; t.style.color="#ff4fc8"; });
+  }
+  const j=m.job, run=j.running; ["mtrack1","mtrackall"].forEach(id=>$(id).disabled=run); $("mstop").disabled=!run;
+  $("mprog").style.width=(j.total?Math.min(100,100*j.done/j.total):0)+"%";
+  const msg=$("maskmsg");
+  if(run){ const el=Date.now()/1000-j.started, rate=j.done/Math.max(el,1);
+    msg.className=""; msg.textContent=`${j.message} ${j.current} · ${j.done}/${j.total} 프레임 · ${rate.toFixed(1)} fps`; }
+  else if(j.error){ msg.className="err"; msg.textContent=j.error; }
+  else if(j.message==="완료"){ msg.className=j.failed.length?"err":"good";
+    msg.textContent=`마스크 ${j.made}개 완료`+(j.failed.length?` · 못 찾음 ${j.failed.length}개: `+j.failed.slice(0,5).join(" / "):""); }
+  if(prev&&prev.job.running&&!run){ S.ver++; refresh(); }
+  drawPoints();
+  return run;
+}
+async function mpoll(){ try{ if(showMasks(await api("/api/masks"))) setTimeout(mpoll,1000); }catch(e){ setTimeout(mpoll,2000); } }
+function mcams(){ return [...$("mcams").querySelectorAll("input:checked")].map(x=>x.value); }
+async function mpost(action, body){
+  try{ const m=await api("/api/mask/"+action, body); showMasks(m); if(m.job.running) mpoll(); else { S.ver++; refresh(); } }
+  catch(e){ $("maskmsg").className="err"; $("maskmsg").textContent=e.message; }
+}
+$("mcams").addEventListener("change",()=>S.mcamsTouched=true);
+$("mtrack1").onclick=()=>mpost("batch",{text:$("mtext").value,threshold:+$("mthr").value,cams:mcams(),episodes:[S.ep],overwrite:true});
+$("mtrackall").onclick=()=>mpost("batch",{text:$("mtext").value,threshold:+$("mthr").value,cams:mcams(),episodes:"all",overwrite:$("moverwrite").checked});
+$("mtrackpts").onclick=()=>mpost("track",{ep:S.ptsEp,cam:S.ptsCam,frame:S.ptsFrame,points:S.pts});
+$("mclear").onclick=()=>{ S.pts=[]; drawPoints(); };
+$("mclick").onclick=()=>{ S.clickMode=!S.clickMode; $("mclick").classList.toggle("on",S.clickMode);
+  if(S.clickMode&&!$("showorig").checked){ $("showorig").checked=true; buildGrid(); refresh(); }
+  if(S.clickMode) toast("원본 화면에서 물체를 클릭하세요. Shift+클릭 = 여기는 아님"); drawPoints(); };
+$("mshow").onchange=()=>{ S.ver++; refresh(); };
+$("mstop").onclick=()=>api("/api/mask/stop",{}).catch(()=>{});
+$("mdel").onclick=async()=>{ for(const c of mcams()) await mpost("delete",{cam:c,ep:S.ep}); };
+window.addEventListener("resize",drawPoints);
 
 $("loadbtn").onclick=()=>loadDataset($("path").value.trim());
 $("path").addEventListener("keydown",e=>{ if(e.key==="Enter") loadDataset($("path").value.trim()); });
@@ -351,6 +460,6 @@ $("cfgfile").onchange=async()=>{
 };
 
 buildGroups(); fillPv();
-api("/api/state").then(st=>{ applyState(st); if(st.job.running) poll(); }).catch(e=>toast(e.message,"err"));
+api("/api/state").then(st=>{ applyState(st); if(st.job.running) poll(); if(st.masks.job.running) mpoll(); }).catch(e=>toast(e.message,"err"));
 </script>
 </body></html>
