@@ -134,7 +134,20 @@ SAM=large bash scripts/download_models.sh       # 더 정확한 SAM (tiny / smal
 HF_ENDPOINT=https://<미러> bash scripts/download_models.sh   # Hugging Face 미러
 ```
 
-3. Hugging Face 가 막혀 있으면: 받을 수 있는 PC 에서 같은 저장소로 위 명령을 실행한 뒤, **`models/` 폴더를 통째로** 이 저장소에 복사합니다
+3. `CERTIFICATE_VERIFY_FAILED` / `LocalEntryNotFoundError` 가 나오면 회사 인증서 문제입니다. `.venv` 안의 새 `huggingface_hub` (1.x) 는
+   예전 `huggingface-cli` (pip 로 설치한 0.x) 와 인증서를 찾는 방식이 달라서, 예전 방식으로는 받아지던 네트워크에서도 실패할 수 있습니다.
+   - 스크립트는 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` 중 설정된 인증서를 쓰고, 그래도 실패하면 `.venv` 밖의
+     `huggingface-cli` / `hf` 가 있을 때 그것으로 다시 받습니다 (예전에 `pip install -U huggingface_hub` 로 설치한 것).
+   - 직접 받아도 됩니다 (저장소 폴더에서, 예전에 쓰던 명령 그대로):
+
+```bash
+huggingface-cli download facebook/sam2.1-hiera-small --local-dir models/sam2.1-hiera-small
+huggingface-cli download IDEA-Research/grounding-dino-tiny --local-dir models/grounding-dino-tiny
+```
+
+   - 인증서 파일을 알면: `SSL_CERT_FILE=/path/to/ca.pem bash scripts/download_models.sh`.
+     예전 `huggingface-cli` 가 쓰던 인증서 위치는 `python3 -c "import certifi; print(certifi.where())"` 로 확인할 수 있습니다.
+4. Hugging Face 가 막혀 있으면: 받을 수 있는 PC 에서 같은 저장소로 위 명령을 실행한 뒤, **`models/` 폴더를 통째로** 이 저장소에 복사합니다
    (`models/sam2.1-hiera-small/`, `models/grounding-dino-tiny/`). GUI 는 `models/` 의 로컬 파일만 읽고 인터넷에 접속하지 않습니다.
    다른 위치에 두었다면 `bash scripts/run_gui.sh --models-dir /경로/models`.
 
@@ -561,6 +574,7 @@ bash scripts/run_gui.sh --port 7863  # 또는 다른 포트 (SSH 터널도 같�
 | 메시지 / 증상 | 원인과 해결 |
 |---|---|
 | `SAM 2 패키지 없음` | PyTorch 가 없는 PC 이거나 설치 실패. GPU PC 에서 `bash scripts/setup.sh` 다시 실행 (2.6) |
+| 모델 다운로드 `CERTIFICATE_VERIFY_FAILED` / `LocalEntryNotFoundError` | 회사 인증서. 2.6 의 3번: `SSL_CERT_FILE=...` 또는 예전 `huggingface-cli download ... --local-dir models/...` 로 직접 받기 |
 | `SAM 2 모델 없음` / `텍스트 검출 모델 없음` | `bash scripts/download_models.sh` 또는 `models/` 복사 (2.6). 검출 모델이 없어도 클릭 지정은 가능 |
 | `'cloth' 을(를) 찾지 못했습니다` | 그 에피소드에서 물체를 못 찾음. 검출 기준(옆 숫자)을 0.25 정도로 낮추거나, 다른 단어 (`towel`, `shirt`, `fabric`), 또는 클릭으로 지정 |
 | 마스크가 엉뚱한 곳 / 로봇 팔까지 포함 | 클릭 지정에서 잘못 잡힌 곳을 **Shift+클릭** (여기는 아님) 하고 다시 추적. 텍스트는 `blue cloth` 처럼 구체적으로 |
