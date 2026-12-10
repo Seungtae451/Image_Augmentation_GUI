@@ -360,9 +360,9 @@ class Exporter:
             procs = max(1, min(workers, len(tasks)))
             threads = max(1, workers // procs)
             if device != "cpu":
-                # GPU: every process holds its own CUDA context (~0.5 GB), and the GPU is fast enough that decoding and
-                # encoding on the CPU are the limit. A few processes, two threads each to overlap them with the GPU.
-                procs, threads = max(1, min(procs, 4)), 2
+                # GPU: decoding and encoding (CPU, sequential inside one file) are the limit, so one process per file
+                # up to `workers`; each holds a CUDA context (~0.5 GB). Two threads overlap decode/encode with the GPU.
+                threads = 2
             for t in tasks:  # few big files (LeRobot v3): spread the remaining cores as threads inside each file
                 t["threads"] = threads
             from concurrent.futures import ProcessPoolExecutor, as_completed
