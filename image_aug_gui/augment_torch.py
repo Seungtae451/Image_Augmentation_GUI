@@ -46,7 +46,7 @@ def resolve(device):
 
 
 def get_augmenter(device):
-    """Callable augment_frame(frame, cfg, variant, ep, cam_idx, frame_idx, is_top) -> uint8 RGB for this device."""
+    """Callable augment_frame(frame, cfg, variant, ep, cam_idx, frame_idx, is_top, mask=None) -> uint8 RGB for this device."""
     if device == "cpu":
         return A.augment_frame
     if device not in _AUGMENTERS:
@@ -207,11 +207,14 @@ class TorchAugmenter:
         return self.torch.einsum("hH,HWc,wW->hwc", a, img, b)
 
     # ------------------------------------------------------------------ entry points
-    def apply(self, frame, plan, noise_seed):
+    def apply(self, frame, plan, noise_seed, mask=None):
         t = self.torch
         H, W = frame.shape[:2]
         if plan["drop"]:
             return np.full_like(frame, 128)
+        if plan.get("obj") is not None and mask is not None:
+            # Object recolour works on the object's bounding box only; the shared numpy code keeps CPU == GPU exactly.
+            frame = A.recolor_object(frame, mask, plan["obj"])
         with t.inference_mode():
             f = t.from_numpy(np.ascontiguousarray(frame)).to(self.dev, non_blocking=True).to(t.float32)
             mats = A._geo_matrix(plan, H, W)
@@ -239,7 +242,7 @@ class TorchAugmenter:
             out = (img.clamp(0, 1) * 255.0 + 0.5).to(t.uint8)
             return out.cpu().numpy()
 
-    def augment_frame(self, frame, cfg, variant, ep, cam_idx, frame_idx, is_top):
+    def augment_frame(self, frame, cfg, variant, ep, cam_idx, frame_idx, is_top, mask=None):
         plan = A.make_plan(cfg, variant, ep, cam_idx, frame_idx, is_top, frame.shape)
         seed = A._rng(cfg["seed"], variant, ep, cam_idx, frame_idx, 3).integers(0, 2**62)
-        return self.apply(frame, plan, seed)
+        return self.apply(frame, plan, seed, mask)

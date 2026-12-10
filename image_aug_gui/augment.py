@@ -38,6 +38,10 @@ OFF = {
     "jpeg_proxy_scale": 1.0, "jpeg_proxy_prob": 0.0,
     "cutout_prob": 0.0, "cutout_max_area": 0.0,
     "cam_dropout_prob": 0.0,
+    # Object colour / pattern (needs object masks, see objects.py). Paper: LAB colour remap and texture-pattern swap,
+    # p=0.4 in the light regime, 0.8 aggressive (done inside the simulator there; here on the video with SAM 2 masks).
+    "obj_color_prob": 0.0, "obj_hue_deg": 180.0, "obj_chroma_range": 0.3, "obj_light_range": 0.15, "obj_tint": 20.0,
+    "obj_pattern_prob": 0.0, "obj_pattern_scale": 12.0, "obj_feather": 1.0,
     # GUI-only fields
     "mode": "episode",   # "episode": one draw per episode and camera (steady video); "frame": new draw every frame (as in training)
     "seed": 0,
@@ -63,6 +67,8 @@ LIMITS = {  # (min, max) accepted from the GUI / config files
     "top_rotate_deg": (0, 45), "motion_blur_max_len": (0, 31), "motion_blur_prob": (0, 1),
     "jpeg_proxy_scale": (0.1, 1), "jpeg_proxy_prob": (0, 1), "cutout_prob": (0, 1), "cutout_max_area": (0, 0.9),
     "cam_dropout_prob": (0, 1), "seed": (0, 2**31 - 1),
+    "obj_color_prob": (0, 1), "obj_hue_deg": (0, 180), "obj_chroma_range": (0, 0.9), "obj_light_range": (0, 0.5),
+    "obj_tint": (0, 60), "obj_pattern_prob": (0, 1), "obj_pattern_scale": (2, 80), "obj_feather": (0, 5),
 }
 
 
@@ -104,7 +110,15 @@ def enabled_ops(cfg):
         ops.append("motion blur")
     if cfg["jpeg_proxy_scale"] < 1 and cfg["jpeg_proxy_prob"] > 0:
         ops.append("jpeg proxy")
+    if cfg["obj_color_prob"] > 0:
+        ops.append("object color")
+    if cfg["obj_pattern_prob"] > 0:
+        ops.append("object pattern")
     return ops
+
+
+def uses_masks(cfg):
+    return cfg["obj_color_prob"] > 0 or cfg["obj_pattern_prob"] > 0
 
 
 # ----------------------------------------------------------------------------- random plans
@@ -173,7 +187,105 @@ def make_plan(cfg, variant, ep, cam_idx, frame, is_top, shape):
         cy, cx = r.uniform(0, H), r.uniform(0, W)
         p["cutout"] = (cy - h / 2, cy + h / 2, cx - w / 2, cx + w / 2)
     p["drop"] = (not is_top) and cfg["cam_dropout_prob"] > 0 and r.random() < cfg["cam_dropout_prob"]
+    p["obj"] = _object_plan(cfg, seed, variant, ep, fr, s)
     return p
+
+
+def _object_plan(cfg, seed, variant, ep, fr, s):
+    """Object recolour / pattern draw. Shared by all cameras (the same object gets the same new look in every view)."""
+    if cfg["obj_color_prob"] <= 0 and cfg["obj_pattern_prob"] <= 0:
+        return None
+    r = _rng(seed, variant, ep, 7777, fr, 4)
+    col_hit, pat_hit = r.random() < cfg["obj_color_prob"], r.random() < cfg["obj_pattern_prob"]
+    feather = cfg["obj_feather"] * s
+    if pat_hit:
+        def colour():
+            rad, ang = r.uniform(0, 60), r.uniform(0, 2 * np.pi)
+            return (r.uniform(30, 85), rad * np.cos(ang), rad * np.sin(ang))
+        return {"kind": "pattern", "type": int(r.integers(0, 3)), "period": cfg["obj_pattern_scale"] * s * r.uniform(0.6, 1.6),
+                "angle": r.uniform(0, np.pi), "c1": colour(), "c2": colour(), "feather": feather}
+    if col_hit:
+        tint_r, tint_a = r.uniform(0, cfg["obj_tint"]), r.uniform(0, 2 * np.pi)
+        return {"kind": "color", "rot": np.radians(r.uniform(-cfg["obj_hue_deg"], cfg["obj_hue_deg"])),
+                "chroma": r.uniform(1 - cfg["obj_chroma_range"], 1 + cfg["obj_chroma_range"]),
+                "dl": 100.0 * r.uniform(-cfg["obj_light_range"], cfg["obj_light_range"]),
+                "tint": (tint_r * np.cos(tint_a), tint_r * np.sin(tint_a)), "feather": feather}
+    return None
+
+
+# ----------------------------------------------------------------------------- object recolour (CIE LAB, D65)
+
+_M = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]],
+              np.float32)
+_MINV = np.linalg.inv(_M).astype(np.float32)
+_WHITE = np.array([0.95047, 1.0, 1.08883], np.float32)
+_D = 6.0 / 29.0
+
+
+def _srgb_to_lab(rgb):
+    c = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    xyz = (c @ _M.T) / _WHITE
+    f = np.where(xyz > _D ** 3, np.cbrt(np.maximum(xyz, 0)), xyz / (3 * _D ** 2) + 4.0 / 29.0)
+    return 116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])
+
+
+def _lab_to_srgb(L, a, b):
+    fy = (L + 16) / 116
+    f = np.stack([fy + a / 500, fy, fy - b / 200], -1)
+    xyz = np.where(f > _D, f ** 3, 3 * _D ** 2 * (f - 4.0 / 29.0)) * _WHITE
+    c = np.clip(xyz @ _MINV.T, 0, 1)
+    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.power(c, 1 / 2.4) - 0.055).astype(np.float32)
+
+
+def _mask_box(mask, margin):
+    rows, cols = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
+    H, W = mask.shape
+    return (max(0, rows[0] - margin), min(H, rows[-1] + 1 + margin), max(0, cols[0] - margin), min(W, cols[-1] + 1 + margin))
+
+
+def pattern_field(kind, period, angle, ys, xs, cy, cx):
+    """0/1 pattern (0 stripes, 1 checker, 2 dots) in image coordinates around the mask centroid, so it moves with
+    the object (it cannot follow folds: there is no surface parameterisation in a video)."""
+    u = (xs - cx) * np.cos(angle) + (ys - cy) * np.sin(angle)
+    v = -(xs - cx) * np.sin(angle) + (ys - cy) * np.cos(angle)
+    h = period / 2
+    if kind == 0:
+        return np.floor(u / h) % 2
+    if kind == 1:
+        return (np.floor(u / h) + np.floor(v / h)) % 2
+    du, dv = u - period * np.round(u / period), v - period * np.round(v / period)
+    return (du * du + dv * dv < (0.3 * period) ** 2).astype(np.float32)
+
+
+def recolor_object(frame, mask, op):
+    """New colour or pattern inside the mask; lightness detail (shading, folds) is kept. uint8 in, uint8 out."""
+    if mask is None or op is None or not mask.any():
+        return frame
+    margin = int(np.ceil(3 * op["feather"])) + 1
+    y0, y1, x0, x1 = _mask_box(mask, margin)
+    sub = frame[y0:y1, x0:x1].astype(np.float32) * np.float32(1 / 255)
+    m = mask[y0:y1, x0:x1].astype(np.float32)
+    alpha = _gauss_blur(m[..., None], op["feather"])[..., 0] if op["feather"] > 0.05 else m
+    L, a, b = _srgb_to_lab(sub)
+    if op["kind"] == "color":
+        c, sn = np.cos(op["rot"]), np.sin(op["rot"])
+        a2 = op["chroma"] * (c * a - sn * b) + op["tint"][0]
+        b2 = op["chroma"] * (sn * a + c * b) + op["tint"][1]
+        L2 = L + op["dl"]
+    else:
+        ys, xs = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        my, mx = np.nonzero(mask)
+        w = pattern_field(op["type"], op["period"], op["angle"], ys, xs, float(my.mean()), float(mx.mean()))
+        c1, c2 = op["c1"], op["c2"]
+        meanL = float((L * m).sum() / max(m.sum(), 1))
+        L2 = np.where(w > 0, c1[0], c2[0]) + (L - meanL)
+        a2 = np.where(w > 0, c1[1], c2[1])
+        b2 = np.where(w > 0, c1[2], c2[2])
+    rgb = _lab_to_srgb(np.clip(L2, 0, 100).astype(np.float32), a2.astype(np.float32), b2.astype(np.float32))
+    out = sub + (rgb - sub) * alpha[..., None]
+    res = frame.copy()
+    res[y0:y1, x0:x1] = (np.clip(out, 0, 1) * 255.0 + 0.5).astype(np.uint8)
+    return res
 
 
 # ----------------------------------------------------------------------------- image ops (float32 RGB in [0, 1])
@@ -373,11 +485,14 @@ def _resize(img, h, w):
     return np.tensordot(out, b, axes=(1, 1)).transpose(0, 2, 1)  # h, w, C
 
 
-def apply(frame, plan, noise_rng=None):
-    """Augment one uint8 RGB frame (H, W, 3) with a plan from make_plan. Returns uint8 RGB."""
+def apply(frame, plan, noise_rng=None, mask=None):
+    """Augment one uint8 RGB frame (H, W, 3) with a plan from make_plan. Returns uint8 RGB.
+    mask: (H, W) bool object mask for the object recolour (None = no object op)."""
     H, W = frame.shape[:2]
     if plan["drop"]:
         return np.full_like(frame, 128)
+    if plan.get("obj") is not None and mask is not None:
+        frame = recolor_object(frame, mask, plan["obj"])
     mats = _geo_matrix(plan, H, W)
     img = _warp(frame, mats) if mats else frame.astype(np.float32) * np.float32(1.0 / 255.0)
     if plan["color"]:
@@ -401,7 +516,7 @@ def apply(frame, plan, noise_rng=None):
     return (np.clip(img, 0, 1) * 255.0 + 0.5).astype(np.uint8)
 
 
-def augment_frame(frame, cfg, variant, ep, cam_idx, frame_idx, is_top):
+def augment_frame(frame, cfg, variant, ep, cam_idx, frame_idx, is_top, mask=None):
     """Deterministic augmentation of one frame: same inputs -> same output (preview == export)."""
     plan = make_plan(cfg, variant, ep, cam_idx, frame_idx, is_top, frame.shape)
-    return apply(frame, plan, _rng(cfg["seed"], variant, ep, cam_idx, frame_idx, 3))
+    return apply(frame, plan, _rng(cfg["seed"], variant, ep, cam_idx, frame_idx, 3), mask)

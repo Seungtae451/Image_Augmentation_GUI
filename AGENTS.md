@@ -107,6 +107,12 @@ Useful environment variables (put them in front of the command when needed):
 | `UV_PYTHON_INSTALL_MIRROR=<mirror>` | Python 3.12 is missing and its download is blocked, but a mirror exists. |
 | `SKIP_TORCH=1` | Do not install PyTorch (CPU only). Use when the GPU download is not possible or not wanted. |
 | `AUG_CUDA=cu12` / `cu13` | Force the PyTorch CUDA build (default: driver < 580 → cu12 = `torch==2.10.0`, else cu13). |
+| `SKIP_SAM=1` | Do not install the object-mask packages (torchvision, transformers, pillow; installed only when PyTorch is). |
+
+Optional, GPU only — object colour/pattern (SAM 2 masks, manual section 16): after setup, only if the person wants it,
+run `bash scripts/download_models.sh` (SAM 2.1 small ~180 MB + Grounding DINO tiny ~690 MB into `models/`).
+If Hugging Face is blocked, **ASK** for a mirror (`HF_ENDPOINT=<url> bash scripts/download_models.sh`) or tell the person
+to copy a `models/` folder from a PC that can download it. Everything else works without these models.
 
 Only ask the person for a mirror URL or a CA file if the log shows the matching error (see Troubleshooting). Never invent URLs.
 
@@ -212,6 +218,8 @@ Report in their language, briefly:
 | `Package install failed` | Not x86_64 / Python 3.12, so packages come from PyPI and the network is closed. **ASK** for the company mirror, then `PYPI_MIRROR=<url> bash scripts/setup.sh`. |
 | `PyTorch install failed (network?)` | Not fatal: the GUI works on the CPU. Tell the person. With a mirror: `PYPI_MIRROR=<url> bash scripts/setup.sh`. |
 | `torch ... GPU: not available` with a driver < 580 | `AUG_CUDA=cu12 bash scripts/setup.sh`. |
+| `SAM 2 packages failed to install` | Not fatal (only object masks need them). With a mirror: `PYPI_MIRROR=<url> bash scripts/setup.sh`. |
+| `download_models.sh`: `Download failed` | Hugging Face blocked. **ASK** for `HF_ENDPOINT` mirror, or copy `models/` from another PC. Not needed for the rest of the GUI. |
 | `Need python3 or unzip to unpack uv` | No `python3` and no `unzip` on the machine. Give the person `sudo apt-get install -y python3`. |
 | `Run setup first` | Step 3 did not finish. Re-run it and read the error. |
 | `OSError: [Errno 98] Address already in use` | Port busy. Use `--port 7863` (and the same number in the SSH tunnel), or stop the old run: `pkill -f image_aug_gui/image_aug_gui.py`. |

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# One-time setup (Linux). Safe to re-run. Creates .venv (Python 3.12) with numpy, PyAV, pyarrow (+ PyTorch if an NVIDIA GPU is present).
+# One-time setup (Linux). Safe to re-run. Creates .venv (Python 3.12) with numpy, PyAV, pyarrow (+ PyTorch, and the
+# SAM 2 packages for object masks, if an NVIDIA GPU is present).
 #
 #   git clone https://github.com/Seungtae451/Image_Augmentation_GUI.git && cd Image_Augmentation_GUI
 #   bash scripts/setup.sh
@@ -123,6 +124,23 @@ else
  Retry later with:  bash scripts/setup.sh    (company mirror: PYPI_MIRROR=..., skip: SKIP_TORCH=1)"
   fi
 fi
+
+say "SAM 2 packages (optional: object masks for object colour / pattern)"
+# torchvision + transformers + pillow, matched to the installed torch (never upgrades it). SKIP_SAM=1 skips this.
+# The models themselves are separate:  bash scripts/download_models.sh   (or copy models/ from another PC).
+if [ "${SKIP_SAM:-0}" = "1" ]; then
+  echo "SKIP_SAM=1: no object masks."
+elif ! TV="$(.venv/bin/python -c 'import torch; print(torch.__version__.split("+")[0])' 2>/dev/null)"; then
+  echo "No PyTorch: object masks need a GPU PC (the rest of the GUI works)."
+elif .venv/bin/python -c "import torchvision, transformers, PIL; from transformers import Sam2VideoModel" 2>/dev/null; then
+  echo "Already installed."
+else
+  IDX=(); [ -n "$MIRROR" ] && IDX=(--index-url "$MIRROR")
+  uv pip install "${IDX[@]}" "torch==$TV" torchvision "transformers>=4.57,<6" pillow \
+    || printf '\n\033[1;33m%s\033[0m\n' "SAM 2 packages failed to install (network?). Everything else works; retry: bash scripts/setup.sh"
+fi
+if [ -d models ] && ls models/sam2* >/dev/null 2>&1; then echo "models/: $(ls models | tr '\n' ' ')";
+else echo "No models/ yet. For object masks run:  bash scripts/download_models.sh"; fi
 
 say "Checks"
 .venv/bin/python -c "import numpy, av, pyarrow; print('numpy', numpy.__version__, '| av', av.__version__, '| pyarrow', pyarrow.__version__)"

@@ -214,6 +214,78 @@ def check_torch():
         print(f"  torch ({dev}) == numpy within {worst} grey level(s)")
 
 
+def check_objects(root, device="cpu"):
+    """Object colour / pattern: only inside the mask, same draw on every camera, masks stored, used by the export."""
+    import objects
+    ds = Dataset(root)
+    frame = make_frame(3, 0)
+    mask = np.zeros((H, W), bool)
+    mask[30:80, 40:110] = True
+    for kind in ("obj_color_prob", "obj_pattern_prob"):
+        cfg = augment.clean_config({**augment.PRESETS["off"], kind: 1.0, "obj_tint": 40, "obj_feather": 0, "seed": 3})
+        assert augment.uses_masks(cfg)
+        out = augment.augment_frame(frame, cfg, 0, 1, 0, 5, True, mask)
+        assert np.array_equal(out[~mask], frame[~mask]), kind
+        assert np.abs(out[mask].astype(float) - frame[mask]).mean() > 3, kind
+        assert np.array_equal(out, augment.augment_frame(frame, cfg, 0, 1, 0, 5, True, mask)), "deterministic"
+        assert np.array_equal(augment.augment_frame(frame, cfg, 0, 1, 0, 5, True, None), frame), "no mask -> unchanged"
+        p0 = augment.make_plan(cfg, 0, 1, 0, 5, True, frame.shape)["obj"]
+        p1 = augment.make_plan(cfg, 0, 1, 1, 5, False, frame.shape)["obj"]
+        assert json.dumps(p0, default=float) == json.dumps(p1, default=float), "same object look in every camera"
+        if device != "cpu":
+            g = augment_torch.get_augmenter(device)(frame, cfg, 0, 1, 0, 5, True, mask)
+            assert np.abs(g.astype(int) - out).max() <= 1, (device, kind)
+    # mask store round trip
+    tmp = Path(tempfile.mkdtemp())
+    store = objects.MaskStore(tmp / "masks")
+    m = np.zeros((LENGTHS[1], H, W), bool)
+    m[:, 30:80, 40:110] = True
+    store.save(CAMS[0], 1, m, {"points": [[0.5, 0.5, 1]]})
+    assert np.array_equal(store.load(CAMS[0], 1), m) and store.prompt(CAMS[0], 1)["points"]
+    assert store.status(ds) == {CAMS[0]: [1], CAMS[1]: []}
+    # tracking logic (forward from the prompted frame, then backward) with a stand-in for the SAM 2 model
+    tr = objects.Tracker(tmp / "no_models")
+    seen = []
+
+    def fake_stream(frames, order, points, labels, box, stop, progress):
+        seen.append((order[0], len(order), box))
+        out = {}
+        for i in order:
+            out[i] = np.full(frames[0].shape[:2], i == order[0])
+            if progress:
+                progress(1)
+        return out
+    tr._stream = fake_stream
+    tr.detect = lambda f, text, thr: ([1.0, 2.0, 30.0, 40.0], 0.9) if f[0, 0, 0] == 7 else (None, 0.0)
+    frames = [np.zeros((H, W, 3), np.uint8) for _ in range(12)]
+    frames[4][0, 0, 0] = 7
+    count = []
+    masks, used = tr.track(frames, {"text": "cloth"}, progress=count.append)
+    assert masks.shape == (12, H, W) and used["frame"] == 4 and used["box"] == [1.0, 2.0, 30.0, 40.0], used
+    assert seen == [(4, 8, used["box"]), (4, 5, used["box"])] and sum(count) == 12, (seen, sum(count))
+    assert masks[4].all() and not masks[3].any()
+    masks, used = tr.track(frames, {"points": [[0.5, 0.25, 1]], "norm": True, "frame": 0})
+    assert used["frame"] == 0 and len(seen) == 3
+    # export: masked episode/camera changes inside the mask only, others stay as the plain augmentation
+    cfg = augment.clean_config({**augment.PRESETS["off"], "obj_color_prob": 1.0, "obj_tint": 40, "obj_hue_deg": 180,
+                                "obj_feather": 0, "seed": 5})
+    job = Exporter()
+    job.run_blocking(ds, cfg, tmp / "out", 1, 2, "same", 10, CAMS[0], quiet=True, device=device, mask_dir=store.root)
+    assert job.state["error"] is None, job.state
+    rec = json.loads((tmp / "out" / "aug_00" / "meta" / "augmentation.json").read_text())
+    assert rec["object_masks"]["episodes_with_mask"] == {CAMS[0]: 1, CAMS[1]: 0}, rec
+    aug = Dataset(tmp / "out" / "aug_00")
+    for ep, cam, changed in ((1, CAMS[0], True), (0, CAMS[0], False), (1, CAMS[1], False)):
+        src, off, _ = ds.video(ep, cam)
+        dst, off2, _ = aug.video(ep, cam)
+        a = FrameReader(src).get(off + 4 / FPS, FPS).astype(float)
+        b = FrameReader(dst).get(off2 + 4 / FPS, FPS).astype(float)
+        inside, outside = np.abs(a - b)[30:80, 40:110].mean(), np.abs(a - b)[:, :30].mean()
+        assert outside < 4, (ep, cam, outside)
+        assert (inside > 8) == changed, (ep, cam, inside)
+    print(f"  object colour/pattern: inside mask only, same in every camera, mask store, tracking order, export ok ({device})")
+
+
 def run():
     print("selftest")
     check_augment()
@@ -225,11 +297,13 @@ def run():
         check_dataset(tmp / "v21", "LeRobot v2.1 (h264)")
         make_v3(tmp / "v3av1", codec="libsvtav1")
         check_dataset(tmp / "v3av1", "LeRobot v3 (AV1)")
+        check_objects(tmp / "v3")
         if augment_torch.torch_available():
             check_torch()
             gpu = [d for d, _ in augment_torch.devices() if d.startswith("cuda")]
             for dev in (gpu[:1] or ["torch-cpu"]):
                 check_dataset(tmp / "v3", f"LeRobot v3 (h264) on {dev}", device=dev)
+                check_objects(tmp / "v3", device=dev)
         else:
             print("  PyTorch not installed: GPU path skipped (CPU path only)")
     print("selftest passed")
