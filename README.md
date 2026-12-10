@@ -1,75 +1,101 @@
 # Image Augmentation GUI
 
-**Learning to Fold: prizewinning solution at LeHome Challenge 2026** ([논문](https://arxiv.org/abs/2606.27163), [공식 코드](https://github.com/IliaLarchenko/lehome_solution))에서 쓴
-이미지 증강을 LeRobot 데이터셋 영상에 적용하는 GUI입니다. 데이터셋을 불러와 증강 방법과 값을 고르고, 원본과 증강 결과를 나란히 미리 본 뒤,
-증강된 영상을 새 데이터셋으로 저장합니다.
+> [!TIP]
+> **🤖 AI로 바로 설치하기 — [AGENTS.md](AGENTS.md) 지원**
+> Claude Code 같은 AI 코딩 에이전트에 아래 한 줄만 붙여 넣으세요. AI가 [AGENTS.md](AGENTS.md)를 읽고 환경(내 PC / 원격 서버 / GPU 유무 / 회사 네트워크)을 판단해 설치·자체 테스트·실행까지 스스로 합니다.
+>
+> ```
+> https://github.com/Seungtae451/Image_Augmentation_GUI/blob/main/AGENTS.md 읽고 그대로 따라서 설치하고 실행해 줘
+> ```
 
-디자인과 데이터 처리는 [subtask_labeling_gui](https://github.com/Seungtae451/subtask_labeling_gui)(LeRobot v2.1/v3 읽기, 로컬 브라우저 앱, 다크 테마 3단 레이아웃),
-설치 방식은 [Supermimic_GUI](https://github.com/Seungtae451/Supermimic_GUI)(`scripts/setup.sh`, 막힌 네트워크용 휠 동봉)를 따랐습니다.
+**로봇 데이터셋 영상에 학습용 이미지 증강을 입혀, 원본과 나란히 미리 보고, 새 LeRobot 데이터셋으로 저장해 주는 브라우저 GUI입니다.**
 
-**처음 쓰는 분은 [사용자 매뉴얼](docs/MANUAL.md)을 보세요** (설치, 원격 서버에서 쓰기, 증강 방법별 설명, 문제 해결).
+> "폴딩 데이터셋을 조명·카메라가 다른 환경에서 찍은 것처럼 3벌 더 만들고 싶어."
+>
+> → 데이터셋 폴더를 불러와 **Real 강하게** 프리셋을 고르고, 변형 개수 3으로 저장하면 `aug_00`, `aug_01`, `aug_02`가 생깁니다.
+> 각각 바로 학습에 넣을 수 있는 완전한 LeRobot 데이터셋입니다.
+
+![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-333) ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab) ![offline install](https://img.shields.io/badge/install-offline-2ea44f) ![GPU optional](https://img.shields.io/badge/GPU-optional-76b900) ![LeRobot v2.1 / v3](https://img.shields.io/badge/LeRobot-v2.1_%7C_v3-ffcc4d)
 
 ![screen](docs/screen.png)
 
-## 설치 (Linux)
+---
+
+## 이런 분께 필요합니다
+
+- 녹화한 **LeRobot 데이터셋**(v2.1 / v3)을 증강해서 학습 데이터를 늘리고 싶은 분
+- 시뮬레이션에서 학습한 정책을 **실제 로봇에 옮길 때(sim-to-real)** 조명·색감·카메라 흔들림에 강하게 만들고 싶은 분
+- 증강 값을 숫자로만 정하지 않고 **눈으로 보면서** 고르고 싶은 분
+- 논문 **Learning to Fold** (LeHome Challenge 2026 수상, [논문](https://arxiv.org/abs/2606.27163), [공식 코드](https://github.com/IliaLarchenko/lehome_solution))과 **같은 증강**을 쓰고 싶은 분
+- 인터넷이 막힌 **회사·연구실 GPU 서버**에서 `git clone` 한 번으로 쓰고 싶은 분
+
+## 무엇을 해 주나요
+
+| | |
+|---|---|
+| 👀 **원본과 결과를 나란히 미리보기** | 카메라별로 원본과 증강 결과를 같이 보여 주고, 값을 바꾸면 바로 다시 그립니다. 재생(Space), 프레임 이동(←/→)도 됩니다. |
+| 🎛️ **논문 그대로의 증강 11가지 + 객체 색/무늬** | Crop+회전, 줌+이동, 색상 지터, 블러, 감마, 채널 게인, 센서 노이즈, 모션 블러, JPEG 근사, Cutout, 카메라 드롭아웃. 논문 코드와 같은 순서로 적용합니다. |
+| 📦 **프리셋 두 개** | **Sim 기본**(가벼운 상시 증강)과 **Real 강하게**(sim-to-real용 강한 증강). 공식 코드의 설정값을 그대로 옮겼습니다. |
+| 🎬 **흔들리지 않는 영상** | 기본은 에피소드마다 증강을 한 번 뽑아 영상 전체에 같게 적용합니다. "다른 카메라로 찍은 영상"처럼 자연스럽습니다. 학습 때처럼 프레임마다 뽑을 수도 있습니다. |
+| 🎯 **미리보기 = 저장 결과** | 같은 seed면 항상 같은 결과이고, 미리보기의 `aug_0N`은 저장될 N번째 변형과 정확히 같은 화면입니다. |
+| 💾 **바로 학습에 쓰는 결과물** | `meta/`, `data/`는 그대로 복사하고 영상만 증강해 다시 인코딩합니다(프레임 수·타임스탬프 동일). 쓴 설정은 `meta/augmentation.json`에 남습니다. |
+| 🧺 **옷감 색/무늬 바꾸기 (선택)** | 논문이 시뮬레이터에서 한 옷감 색·텍스처 교체를 녹화 영상에서 근사합니다. SAM 2.1로 물체를 에피소드 전체에서 추적해(텍스트 `cloth` 또는 화면 클릭) 마스크 안에서만 색/무늬를 바꿉니다. 주름·그림자는 유지됩니다. |
+| ⚡ **GPU가 있으면 GPU로** | NVIDIA GPU가 있으면 PyTorch로 증강을 계산해 저장이 훨씬 빨라집니다. 없으면 CPU로 같은 결과를 냅니다. |
+| 🔌 **인터넷 없이 설치** | 필요한 패키지(numpy, PyAV, pyarrow)와 설치 도구(uv)가 리포에 들어 있어 PyPI 없이 설치됩니다. ffmpeg·시스템 CUDA도 필요 없습니다. |
+| 🔒 **내 컴퓨터 안에서만** | `127.0.0.1`에서만 열리고 실행 중에는 외부로 요청을 보내지 않습니다. 원격 서버는 `ssh -L` 한 줄로 내 PC 브라우저에서 씁니다. |
+
+## 이렇게 씁니다
+
+1. **불러오기**: LeRobot 데이터셋 폴더(`meta/info.json`이 있는 폴더) 경로를 넣습니다. AV1 / H.264 / HEVC 영상 모두 읽습니다.
+2. **프리셋 고르기**: `Sim 기본` 또는 `Real 강하게`에서 시작합니다.
+3. **값 다듬기**: 증강 그룹 제목을 눌러 켜고 끄고, 슬라이더로 세기를 바꿉니다. 미리보기가 바로 바뀝니다.
+4. **저장**: 출력 폴더, 변형 개수, 코덱, 화질(CRF), 동시 작업 수를 정하고 저장합니다.
+5. **학습에 쓰기**: `출력 폴더/aug_00`, `aug_01`, … 를 원본과 함께 로드하거나 LeRobot 병합 도구(`lerobot-edit-dataset`의 merge)로 합칩니다.
+
+같은 설정을 다시 쓰려면 **설정 JSON 저장**을 누르세요. 그 파일을 명령줄 저장에도 그대로 넘길 수 있습니다.
+
+### 사용 예시
+
+**GUI 없이 한 번에 저장** (서버에서 여러 데이터셋을 돌릴 때):
+
+```bash
+.venv/bin/python image_aug_gui/image_aug_gui.py --export --dataset /data/fold_dataset \
+  --config real --variants 3 --out /data/fold_dataset_aug --workers 8
+# --config: off / sim / real 또는 GUI에서 저장한 augmentation_config.json
+# --codec same|h264|av1|hevc  --crf 30  --top-camera observation.images.top  --device cpu|cuda:0  --overwrite
+```
+
+**데이터셋을 연 채로 GUI 시작**:
+
+```bash
+bash scripts/run_gui.sh --dataset /data/fold_dataset
+```
+
+## 빠른 시작
+
+**가장 쉬운 방법: AI에게 맡기기.** Claude Code에 아래 한 줄을 붙여 넣으면 [AGENTS.md](AGENTS.md)를 읽고 설치부터 실행까지 합니다.
+
+```
+https://github.com/Seungtae451/Image_Augmentation_GUI/blob/main/AGENTS.md 읽고 그대로 따라서 설치하고 실행해 줘
+```
+
+직접 하려면 (Linux x86_64):
 
 ```bash
 git clone https://github.com/Seungtae451/Image_Augmentation_GUI.git
 cd Image_Augmentation_GUI
-bash scripts/setup.sh
+bash scripts/setup.sh        # 한 번만. 여러 번 실행해도 안전합니다. 마지막에 "selftest passed"가 나오면 성공
+bash scripts/run_gui.sh      # 브라우저에서 http://127.0.0.1:7862/ 이 열립니다
 ```
 
-필요한 패키지는 numpy, PyAV(영상 디코딩/인코딩, FFmpeg 포함), pyarrow 세 개뿐이며, **Linux x86_64 + Python 3.12용 휠이 저장소의 `wheels/`에 들어 있어
-PyPI에 접속하지 않고 설치됩니다** (SHA256 확인). 환경 도구 uv도 `wheels/tools/`에 들어 있습니다. ffmpeg와 시스템 CUDA는 필요 없습니다.
+- **원격 서버라면**: 내 PC에서 `ssh -N -L 7862:127.0.0.1:7862 <사용자>@<서버>`를 켜 두고 내 브라우저로 `http://localhost:7862/`를 엽니다.
+- **업데이트**: `git pull && bash scripts/setup.sh`
+- **GPU**: NVIDIA 드라이버가 있으면 `setup.sh`가 `.venv` 안에만 PyTorch를 설치합니다(약 3 GB, 이것만 PyPI나 사내 미러 필요). 실패해도 CPU로 동작합니다. 건너뛰려면 `SKIP_TORCH=1`.
+- **옷감 색/무늬 바꾸기 (선택, GPU)**: GPU PC에서 `setup.sh`가 패키지를 함께 설치합니다. 모델은 `bash scripts/download_models.sh`로 한 번 받습니다
+  (Hugging Face가 막혔으면 `HF_ENDPOINT=<미러>` 또는 다른 PC에서 받은 `models/` 폴더 복사). 사용법은 [매뉴얼 16장](docs/MANUAL.md#16-객체-색무늬-바꾸기-sam-2-마스크).
+- **회사 네트워크**: Python 3.12가 없고 다운로드도 막혔다면 `sudo apt-get install -y python3.12`, 사내 미러는 `PYPI_MIRROR=...`, 사내 인증서는 `SSL_CERT_FILE=...`. 자세한 건 [매뉴얼 2.4](docs/MANUAL.md#24-회사-네트워크에서-설치할-때).
 
-**GPU 사용 (선택)**: NVIDIA GPU가 있으면 `setup.sh`가 `.venv` 안에 PyTorch를 설치해 증강을 GPU에서 계산합니다 (저장이 훨씬 빨라짐).
-드라이버 580 미만이면 `torch==2.10.0`(CUDA 12.8), 이상이면 최신 torch(CUDA 13)를 PyPI(또는 `PYPI_MIRROR`)에서 받습니다 (약 3 GB, 이것만 인터넷 필요).
-GPU가 없거나 설치가 실패해도 CPU로 동작합니다. `SKIP_TORCH=1`로 생략, `AUG_CUDA=cu12|cu13`으로 강제. 화면 위쪽의 계산 장치 선택이나 `--device cpu|cuda:0`으로 바꿉니다.
-
-**객체 색/무늬 바꾸기 (선택, GPU)**: 논문이 시뮬레이터에서 한 옷감 색(LAB)·텍스처 교체를 녹화 영상에서 근사합니다.
-SAM 2.1로 물체(옷감 등)를 에피소드 전체에서 추적해 마스크를 만들고 (텍스트 `cloth` 또는 화면 클릭), 마스크 안에서만 색/무늬를 바꿉니다.
-GPU PC에서 `setup.sh`가 패키지(torchvision, transformers, pillow)를 설치하고, 모델은 `bash scripts/download_models.sh`로 한 번 받습니다
-(Hugging Face가 막혔으면 `HF_ENDPOINT=<미러>` 또는 다른 PC에서 받은 `models/` 폴더를 복사). 자세한 사용법은 [매뉴얼 16장](docs/MANUAL.md#16-객체-색무늬-바꾸기-sam-2-마스크).
-
-`setup.sh`가 하는 일: 휠 SHA256 확인 → uv 준비 (없으면 `wheels/tools/`에서 풀기) → Python 3.12 찾기 → `.venv` 생성 → `wheels/`에서 오프라인 설치 → (GPU가 있으면) PyTorch → 자체 테스트.
-
-### 설치 문제 해결 (회사/연구실 네트워크)
-- **Python 3.12가 없고 다운로드도 막힌 경우** (uv는 Python을 인터넷에서 받음): `sudo apt-get install -y python3.12` (Ubuntu 24.04 기본 포함,
-  22.04는 deadsnakes PPA), 또는 `UV_PYTHON_INSTALL_MIRROR=<미러> bash scripts/setup.sh`.
-- **다른 Python(3.10 이상)을 쓰고 싶을 때**: `PYTHON=/usr/bin/python3 bash scripts/setup.sh`. 이 경우와 x86_64가 아닌 PC(Jetson 등)는 패키지를 PyPI에서 받습니다.
-  사내 미러: `PYPI_MIRROR=https://<미러주소>/.../simple`, 사내 인증서: `SSL_CERT_FILE=/path/to/ca-bundle.pem`.
-- **`wheels/ is incomplete`**: 클론이 중간에 끊긴 경우입니다. `git pull` 후 다시 실행하세요.
-- ROS/conda의 `PYTHONPATH`는 설치와 실행 때 무시합니다.
-
-## 실행
-
-```bash
-bash scripts/run_gui.sh                              # 브라우저에서 http://127.0.0.1:7862/ 이 열립니다
-bash scripts/run_gui.sh --dataset /data/fold_dataset # 데이터셋을 바로 불러오기
-```
-원격 서버라면 내 PC에서 `ssh -N -L 7862:127.0.0.1:7862 <사용자>@<서버>` 후 내 브라우저로 `http://localhost:7862/`를 엽니다 ([매뉴얼 3.2](docs/MANUAL.md#32-원격-서버에서-실행하고-내-pc-에서-보기)). 서버는 127.0.0.1에만 열리고 인터넷에 접속하지 않습니다.
-
-## 사용법
-
-1. **불러오기**: LeRobot 데이터셋 폴더(`meta/info.json`이 있는 폴더) 경로를 넣습니다. v2.1(에피소드마다 mp4)과 v3(여러 에피소드가 한 mp4) 모두 됩니다.
-   영상 코덱은 AV1/H.264/HEVC 모두 읽습니다 (브라우저 지원과 무관, 서버에서 디코딩).
-2. **프리셋**: 논문 공식 코드의 값입니다.
-   - **Sim 기본**: `TrainAugmentationConfig` 기본값. 시뮬레이션 라운드 학습에서 항상 켜 둔 가벼운 증강 (색상 지터, 블러, Top 카메라 crop/회전).
-   - **Real 강하게**: `configs/train_real_bc.yaml`. sim-to-real 라운드의 "매우 강한" 증강 (카메라별 색상, 감마, 게인, 블러, 노이즈, 모든 카메라 crop/회전/줌/이동, cutout, 카메라 드롭아웃).
-3. **랜덤 방식**
-   - **에피소드마다 고정** (기본): 에피소드·카메라마다 한 번 뽑아 영상 전체에 같은 증강을 줍니다. 영상이 흔들리지 않아 "다른 카메라/조명으로 찍은 영상" 같은 결과.
-   - **프레임마다**: 학습 때처럼 매 프레임 새로 뽑습니다 (영상은 깜빡입니다). 센서 노이즈는 두 방식 모두 매 프레임 새로 뽑습니다.
-   - **seed**: 같은 seed면 항상 같은 결과. **미리보기 aug_0N**은 저장될 N번째 변형과 정확히 같은 화면입니다.
-   - **Top 카메라**: crop/회전(옵션으로 전체 카메라)과 모션 블러는 Top 카메라에만, 카메라 드롭아웃은 Top이 아닌 카메라에만 적용됩니다 (논문 코드 규칙). 이름에 top/head 등이 있는 카메라를 자동으로 고릅니다.
-4. **증강 방법**: 각 그룹 제목을 눌러 켜고 끄고, 슬라이더나 숫자로 값을 바꿉니다. 미리보기가 바로 바뀝니다. 아래 표 참고.
-5. **재생**: 아래 막대로 프레임 이동, ▶ 또는 Space로 재생, ←/→ 한 프레임 (Shift: 10프레임).
-6. **증강 영상 저장**: 출력 폴더, 변형 개수, 코덱(기본: 원본과 같게, AV1이면 SVT-AV1), 화질(CRF), 동시 작업 수를 정하고 저장합니다.
-   - 결과: `출력 폴더/aug_00`, `aug_01`, … 각각 **완전한 LeRobot 데이터셋**입니다. `meta/`, `data/`는 그대로 복사하고 영상만 증강해 다시 인코딩합니다
-     (프레임 수와 타임스탬프 동일, GOP 2). 사용한 설정은 `meta/augmentation.json`에 기록됩니다.
-   - 원본과 합쳐 학습하려면 LeRobot의 데이터셋 병합 도구(`lerobot-edit-dataset`의 merge)를 쓰거나 여러 데이터셋을 함께 로드하세요.
-   - **설정 JSON 저장/불러오기**로 같은 설정을 다시 쓰거나 명령줄 저장에 넘길 수 있습니다.
-
-### 증강 방법 (논문 코드와 같은 순서)
+## 증강 방법 (논문 코드와 같은 순서)
 
 | 순서 | 방법 | 대상 | 값 (Real 프리셋) |
 |---|---|---|---|
@@ -86,44 +112,57 @@ bash scripts/run_gui.sh --dataset /data/fold_dataset # 데이터셋을 바로 �
 | 9 | Cutout (회색 사각형) | 전체 | 확률 0.3, 최대 면적 10% |
 | 10 | 카메라 드롭아웃 (화면 전체 회색) | Top 제외 | 확률 0.05 |
 
-픽셀 단위 값(이동 px, 블러 σ, 모션 블러 길이)은 논문 모델 입력인 **224px 기준**이며, 영상 해상도에 맞춰 자동으로 늘립니다 (640x480이면 ×2.86).
-그래서 원본 해상도에서도 학습 때와 같은 정도로 보입니다.
+픽셀 단위 값(이동 px, 블러 σ, 모션 블러 길이)은 논문 모델 입력인 **224px 기준**이고 영상 해상도에 맞춰 자동으로 늘립니다(640x480이면 ×2.86).
+Top 카메라는 이름에 top/head 등이 있는 카메라를 자동으로 고르며, 화면이나 `--top-camera`로 바꿀 수 있습니다.
 
-### 포함하지 않은 것
-- 시뮬레이터 안에서 하는 조명/카메라 위치, 테이블 텍스처 증강은 시뮬레이션을 다시 렌더링해야 해서 녹화된 영상에는 적용할 수 없습니다.
-  옷감 색/텍스처는 위의 객체 색/무늬 바꾸기로 근사합니다 (무늬가 옷감 주름을 따라 접히지는 않음). 물체 모양은 바꾸지 않습니다.
-- 상태(state) 노이즈/드롭아웃, 캘리브레이션 스케일 노이즈는 이미지가 아니라 학습 코드에서 적용하는 것이라 넣지 않았습니다.
-- `meta/stats.json`과 에피소드별 이미지 통계는 원본 값을 그대로 둡니다 (LeRobot 정책은 보통 이미지 정규화에 ImageNet 통계나 고정값을 씁니다).
+**하지 않는 것**: 시뮬레이터 안에서 하는 조명·카메라 위치 증강은 다시 렌더링해야 해서 녹화 영상에는 적용할 수 없습니다.
+옷감 색/텍스처는 위의 객체 색/무늬 바꾸기로 근사합니다(무늬가 주름을 따라 접히지는 않음). 물체 모양은 바꾸지 않습니다.
+상태(state) 노이즈 같은 이미지가 아닌 증강도 넣지 않았습니다. `meta/stats.json`은 원본 값을 그대로 둡니다.
 
-## 명령줄로 저장 (GUI 없이)
+## 속도
 
-```bash
-.venv/bin/python image_aug_gui/image_aug_gui.py --export --dataset /data/fold_dataset \
-  --config real --variants 3 --out /data/fold_dataset_aug --workers 8
-# --config: off / sim / real 또는 GUI에서 저장한 augmentation_config.json
-# --codec same|h264|av1|hevc  --crf 30  --top-camera observation.images.top  --overwrite
-```
+640x480 한 프레임 기준 디코딩 약 3 ms, 증강 CPU 약 60~90 ms(코어 1개), 인코딩 H.264 약 5 ms / AV1 약 13 ms.
+CPU 4코어에서 640x480 3카메라 약 27 fps였고, GPU를 쓰면 증강이 몇 ms로 줄어 디코딩·인코딩이 속도를 정합니다.
+동시 작업 수 정하는 법은 [매뉴얼 9.1](docs/MANUAL.md#91-동시-작업-수-정하기).
 
-## 폴더 구조
+## 지원 환경
+
+- **OS**: Linux x86_64 (Ubuntu 22.04 / 24.04). 다른 아키텍처(Jetson 등)나 다른 Python(3.10+)은 패키지를 PyPI / 사내 미러에서 받도록 자동 전환됩니다.
+- **필요한 것**: `git`, `bash`, Python 3.12(없으면 setup이 받아 옴). GPU·ffmpeg·시스템 CUDA는 선택 또는 불필요.
+- **데이터**: LeRobot v2.1(에피소드마다 mp4), v3(여러 에피소드가 한 mp4). 영상 코덱 AV1 / H.264 / HEVC.
+
+## 문서
+
+| 문서 | 내용 |
+|---|---|
+| [사용자 매뉴얼](docs/MANUAL.md) | 설치, 원격 서버에서 쓰기, 화면 구성, 증강별 설명, 저장 결과 형식, 문제 해결, FAQ |
+| [AGENTS.md](AGENTS.md) | AI 에이전트가 혼자 설치·확인·실행할 수 있는 단계별 지침 |
+| [DESIGN.md](DESIGN.md) | 논문 코드와의 대응, 설계 결정, 남은 위험 (기여하려는 분용) |
+
+<details>
+<summary>폴더 구조</summary>
 
 ```
 Image_Augmentation_GUI/
 ├── image_aug_gui/
 │   ├── image_aug_gui.py   # 서버 (127.0.0.1:7862), 명령줄 저장
 │   ├── page.html          # 화면
-│   ├── augment.py         # 증강 (numpy, 논문 코드 observation.py와 같은 연산/순서)
-│   ├── augment_torch.py   # 같은 증강의 GPU(PyTorch) 버전 (같은 랜덤 값, 결과 차이 ±1 단계)
-│   ├── dataset.py         # LeRobot v2.1/v3 읽기, 미리보기 디코딩, 저장 (멀티프로세스)
+│   ├── augment.py         # 증강 (numpy, 논문 코드와 같은 연산/순서)
+│   ├── augment_torch.py   # 같은 증강의 GPU(PyTorch) 버전
+│   ├── dataset.py         # LeRobot v2.1/v3 읽기, 미리보기 디코딩, 저장
 │   ├── objects.py         # 객체 마스크: SAM 2.1 추적, Grounding DINO 텍스트 검출, 마스크 저장
-│   └── selftest.py        # 가짜 v2.1/v3 데이터셋으로 전체 동작 확인 (setup.sh가 실행)
+│   └── selftest.py        # 가짜 데이터셋으로 전체 동작 확인 (setup.sh가 실행)
 ├── wheels/                # numpy, av, pyarrow (cp312, x86_64) + tools/uv, SHA256SUMS
 ├── scripts/setup.sh, run_gui.sh, download_models.sh
-├── models/                # (다운로드) sam2.1-hiera-small, grounding-dino-tiny — git에는 없음
-├── requirements.txt
+├── models/                # (download_models.sh로 받음) SAM 2.1, Grounding DINO — git에는 없음
+├── docs/MANUAL.md
+├── AGENTS.md
 └── DESIGN.md
 ```
 
-## 성능
-640x480 한 프레임: 디코딩 약 3 ms, 증강 CPU 약 60~90 ms (코어 1개), 인코딩 H.264 약 5 ms / AV1 약 13 ms. CPU 저장 시간의 80~90%가 증강입니다.
-GPU를 쓰면 증강이 몇 ms로 줄어 디코딩·인코딩이 속도를 정합니다. CPU 4코어에서는 640x480 3카메라 약 27 fps였습니다.
-저장은 영상 파일 단위로 프로세스를 나누고, 파일이 적으면(v3) 파일 안에서 스레드로 나눕니다.
+</details>
+
+## 관련 프로젝트
+
+- [subtask_labeling_gui](https://github.com/Seungtae451/subtask_labeling_gui): LeRobot 데이터셋 영상을 보면서 구간(subtask)을 나누는 라벨링 GUI. 같은 화면 구성과 데이터셋 읽기를 씁니다.
+- [Supermimic_GUI](https://github.com/Seungtae451/Supermimic_GUI): 같은 오프라인 설치 방식을 쓰는 학습 파이프라인 GUI.
