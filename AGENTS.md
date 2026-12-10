@@ -219,7 +219,8 @@ Report in their language, briefly:
 | `PyTorch install failed (network?)` | Not fatal: the GUI works on the CPU. Tell the person. With a mirror: `PYPI_MIRROR=<url> bash scripts/setup.sh`. |
 | `torch ... GPU: not available` with a driver < 580 | `AUG_CUDA=cu12 bash scripts/setup.sh`. |
 | `SAM 2 packages failed to install` | Not fatal (only object masks need them). With a mirror: `PYPI_MIRROR=<url> bash scripts/setup.sh`. |
-| `download_models.sh`: `CERTIFICATE_VERIFY_FAILED` / `LocalEntryNotFoundError` | Company CA: the .venv huggingface_hub 1.x (httpx) ignores REQUESTS_CA_BUNDLE/certifi. The script retries with a `huggingface-cli` outside .venv. Else **ASK** for the CA path (`SSL_CERT_FILE=<path>`), or run `huggingface-cli download facebook/sam2.1-hiera-small --local-dir models/sam2.1-hiera-small` and `... IDEA-Research/grounding-dino-tiny --local-dir models/grounding-dino-tiny` with the person's working CLI. |
+| `download_models.sh`: `No CA bundle on this machine verifies` / `CERTIFICATE_VERIFY_FAILED` | The script already tried every CA bundle on the machine (env vars, pip/git config, OS store, certifi) and printed the proxy certificate's issuer. **ASK** the person for that company CA file, then `SSL_CERT_FILE=<path> bash scripts/download_models.sh`. Never disable verification. |
+| `download_models.sh`: `Cannot reach ... not a certificate` | Proxy / firewall, not a certificate. **ASK** for `HTTPS_PROXY` or an `HF_ENDPOINT` mirror, or copy `models/` from another PC. |
 | `download_models.sh`: `Download failed` | Hugging Face blocked. **ASK** for `HF_ENDPOINT` mirror, or copy `models/` from another PC. Not needed for the rest of the GUI. |
 | `Need python3 or unzip to unpack uv` | No `python3` and no `unzip` on the machine. Give the person `sudo apt-get install -y python3`. |
 | `Run setup first` | Step 3 did not finish. Re-run it and read the error. |
