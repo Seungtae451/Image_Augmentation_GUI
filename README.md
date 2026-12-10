@@ -7,6 +7,8 @@
 디자인과 데이터 처리는 [subtask_labeling_gui](https://github.com/Seungtae451/subtask_labeling_gui)(LeRobot v2.1/v3 읽기, 로컬 브라우저 앱, 다크 테마 3단 레이아웃),
 설치 방식은 [Supermimic_GUI](https://github.com/Seungtae451/Supermimic_GUI)(`scripts/setup.sh`, 막힌 네트워크용 휠 동봉)를 따랐습니다.
 
+**처음 쓰는 분은 [사용자 매뉴얼](docs/MANUAL.md)을 보세요** (설치, 원격 서버에서 쓰기, 증강 방법별 설명, 문제 해결).
+
 ![screen](docs/screen.png)
 
 ## 설치 (Linux)
@@ -36,7 +38,7 @@ PyPI에 접속하지 않고 설치됩니다** (SHA256 확인). 환경 도구 uv�
 bash scripts/run_gui.sh                              # 브라우저에서 http://127.0.0.1:7862/ 이 열립니다
 bash scripts/run_gui.sh --dataset /data/fold_dataset # 데이터셋을 바로 불러오기
 ```
-원격 PC라면 `ssh -L 7862:127.0.0.1:7862 <pc>` 후 내 브라우저에서 엽니다. 서버는 127.0.0.1에만 열리고 인터넷에 접속하지 않습니다.
+원격 서버라면 내 PC에서 `ssh -N -L 7862:127.0.0.1:7862 <사용자>@<서버>` 후 내 브라우저로 `http://localhost:7862/`를 엽니다 ([매뉴얼 3.2](docs/MANUAL.md#32-원격-서버에서-실행하고-내-pc-에서-보기)). 서버는 127.0.0.1에만 열리고 인터넷에 접속하지 않습니다.
 
 ## 사용법
 
