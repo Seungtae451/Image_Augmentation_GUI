@@ -8,23 +8,56 @@
 > https://github.com/Seungtae451/Image_Augmentation_GUI/blob/main/AGENTS.md 읽고 그대로 따라서 설치하고 실행해 줘
 > ```
 
-**로봇 데이터셋 영상에 학습용 이미지 증강을 입혀, 원본과 나란히 미리 보고, 새 LeRobot 데이터셋으로 저장해 주는 브라우저 GUI입니다.**
+**로봇 데이터셋 영상에서 물체를 찾아(객체 검출) 에피소드 전체를 추적하고, 그 물체만 색·무늬를 바꾸거나 화면 전체에 학습용 증강을 입혀, 새 LeRobot 데이터셋으로 저장해 주는 브라우저 GUI입니다.**
 
-> "폴딩 데이터셋을 조명·카메라가 다른 환경에서 찍은 것처럼 3벌 더 만들고 싶어."
+> "녹화한 폴딩 데이터의 옷감이 전부 파란색이야. 옷감 색만 바꾼 데이터를 더 만들고 싶어."
 >
-> → 데이터셋 폴더를 불러와 **Real 강하게** 프리셋을 고르고, 변형 개수 3으로 저장하면 `aug_00`, `aug_01`, `aug_02`가 생깁니다.
+> → 데이터셋을 불러와 **찾을 물체**에 `cloth`를 넣고 **전체 에피소드**를 누르면, 모든 영상에서 옷감이 검출·추적되어 마스크가 생깁니다.
+> **객체 색 바꾸기 / 객체 무늬 바꾸기**를 켜고 변형 3개로 저장하면, 옷감만 다른 색·무늬인 `aug_00`, `aug_01`, `aug_02`가 생깁니다.
 > 각각 바로 학습에 넣을 수 있는 완전한 LeRobot 데이터셋입니다.
 
 ![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-333) ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab) ![offline install](https://img.shields.io/badge/install-offline-2ea44f) ![GPU optional](https://img.shields.io/badge/GPU-optional-76b900) ![LeRobot v2.1 / v3](https://img.shields.io/badge/LeRobot-v2.1_%7C_v3-ffcc4d)
 
-![screen](docs/screen.png)
+![objects](docs/objects.png)
+
+<sub>왼쪽이 원본(분홍 = 검출·추적된 물체 마스크), 오른쪽이 결과. 마스크 안의 물체만 색/무늬가 바뀌고, 주름과 그림자는 그대로 남습니다.</sub>
 
 ---
+
+## 객체 검출로 물체만 바꾸기
+
+논문(Learning to Fold)은 시뮬레이터에서 옷감의 색과 텍스처를 바꿔 학습했습니다. 이미 녹화한 실제 영상에서도 같은 효과를 내려면
+**물체가 어디 있는지** 프레임마다 알아야 합니다. 이 GUI는 그 과정을 버튼 몇 개로 합니다.
+
+```
+ "cloth" (텍스트)                        원본 화면 클릭 (초록 = 물체, Shift+클릭 빨강 = 제외)
+      │                                         │
+      ▼                                         │
+ Grounding DINO: 물체 상자 검출 ─────────────────┤
+ (첫 프레임, 없으면 영상 중간 프레임들에서)          ▼
+                              SAM 2.1: 그 프레임에서 앞뒤로 추적 → 프레임마다 마스크
+                                                │
+                                                ▼
+              <데이터셋>_masks/<카메라>/episode_000000.npz  (원본은 그대로)
+                                                │
+                                                ▼
+           저장할 때 마스크 안에서만 색(LAB) / 무늬(줄·체크·점) 변경 → 나머지 증강 → aug_NN
+```
+
+1. **검출**: 오른쪽 **객체 마스크 (SAM 2)** 패널에서 카메라를 고르고 **찾을 물체**에 영어 단어(`cloth`, `towel`, `blue cloth` …)를 넣습니다.
+   **이 에피소드**로 먼저 확인하고, 잘 되면 **전체 에피소드**로 한 번에 만듭니다.
+2. **확인·수정**: 원본 화면에 마스크가 분홍색으로 겹쳐 보입니다. 재생하며 물체를 잘 따라가는지 보고, 틀린 영상만 **클릭으로 지정**해서 다시 추적합니다.
+3. **바꾸기**: **객체 색 바꾸기**(색상 회전, 채도, 밝기, 색 덧칠)와 **객체 무늬 바꾸기**를 켜고 미리보기로 결과를 봅니다. 같은 물체는 모든 카메라에서 같은 색이 됩니다.
+4. **저장**: 마스크가 있는 에피소드·카메라에만 적용되고, 나머지 화면 증강(조명, 블러, 노이즈 …)은 평소처럼 함께 들어갑니다.
+
+필요한 것: NVIDIA GPU(CPU로도 되지만 프레임당 수 초), `setup.sh`가 설치하는 패키지, 그리고 `bash scripts/download_models.sh`로 한 번 받는 모델
+(SAM 2.1 small ≈ 180 MB, Grounding DINO tiny ≈ 690 MB). 검출 모델 없이도 **클릭으로 지정**은 됩니다. 자세한 사용법은 [매뉴얼 16장](docs/MANUAL.md#16-객체-검출과-색무늬-바꾸기-sam-2-마스크).
 
 ## 이런 분께 필요합니다
 
 - 녹화한 **LeRobot 데이터셋**(v2.1 / v3)을 증강해서 학습 데이터를 늘리고 싶은 분
 - 시뮬레이션에서 학습한 정책을 **실제 로봇에 옮길 때(sim-to-real)** 조명·색감·카메라 흔들림에 강하게 만들고 싶은 분
+- 녹화 영상 속 **특정 물체(옷감 등)만** 색·무늬를 바꿔 물체 외형에 강한 정책을 만들고 싶은 분
 - 증강 값을 숫자로만 정하지 않고 **눈으로 보면서** 고르고 싶은 분
 - 논문 **Learning to Fold** (LeHome Challenge 2026 수상, [논문](https://arxiv.org/abs/2606.27163), [공식 코드](https://github.com/IliaLarchenko/lehome_solution))과 **같은 증강**을 쓰고 싶은 분
 - 인터넷이 막힌 **회사·연구실 GPU 서버**에서 `git clone` 한 번으로 쓰고 싶은 분
@@ -33,18 +66,20 @@
 
 | | |
 |---|---|
+| 🔎 **객체 검출 + 추적 → 물체만 색/무늬 변경** | 텍스트(`cloth`) 한 단어나 화면 클릭으로 물체를 찾고(Grounding DINO), SAM 2.1로 에피소드 전체를 추적해 프레임마다 마스크를 만듭니다. 마스크 안에서만 색/무늬를 바꾸고 주름·그림자는 유지합니다. 논문이 시뮬레이터에서 한 옷감 색·텍스처 교체를 녹화 영상에서 근사합니다. |
 | 👀 **원본과 결과를 나란히 미리보기** | 카메라별로 원본과 증강 결과를 같이 보여 주고, 값을 바꾸면 바로 다시 그립니다. 재생(Space), 프레임 이동(←/→)도 됩니다. |
 | 🎛️ **논문 그대로의 증강 11가지 + 객체 색/무늬** | Crop+회전, 줌+이동, 색상 지터, 블러, 감마, 채널 게인, 센서 노이즈, 모션 블러, JPEG 근사, Cutout, 카메라 드롭아웃. 논문 코드와 같은 순서로 적용합니다. |
 | 📦 **프리셋 두 개** | **Sim 기본**(가벼운 상시 증강)과 **Real 강하게**(sim-to-real용 강한 증강). 공식 코드의 설정값을 그대로 옮겼습니다. |
 | 🎬 **흔들리지 않는 영상** | 기본은 에피소드마다 증강을 한 번 뽑아 영상 전체에 같게 적용합니다. "다른 카메라로 찍은 영상"처럼 자연스럽습니다. 학습 때처럼 프레임마다 뽑을 수도 있습니다. |
 | 🎯 **미리보기 = 저장 결과** | 같은 seed면 항상 같은 결과이고, 미리보기의 `aug_0N`은 저장될 N번째 변형과 정확히 같은 화면입니다. |
 | 💾 **바로 학습에 쓰는 결과물** | `meta/`, `data/`는 그대로 복사하고 영상만 증강해 다시 인코딩합니다(프레임 수·타임스탬프 동일). 쓴 설정은 `meta/augmentation.json`에 남습니다. |
-| 🧺 **옷감 색/무늬 바꾸기 (선택)** | 논문이 시뮬레이터에서 한 옷감 색·텍스처 교체를 녹화 영상에서 근사합니다. SAM 2.1로 물체를 에피소드 전체에서 추적해(텍스트 `cloth` 또는 화면 클릭) 마스크 안에서만 색/무늬를 바꿉니다. 주름·그림자는 유지됩니다. |
 | ⚡ **GPU가 있으면 GPU로** | NVIDIA GPU가 있으면 PyTorch로 증강을 계산해 저장이 훨씬 빨라집니다. 없으면 CPU로 같은 결과를 냅니다. |
 | 🔌 **인터넷 없이 설치** | 필요한 패키지(numpy, PyAV, pyarrow)와 설치 도구(uv)가 리포에 들어 있어 PyPI 없이 설치됩니다. ffmpeg·시스템 CUDA도 필요 없습니다. |
 | 🔒 **내 컴퓨터 안에서만** | `127.0.0.1`에서만 열리고 실행 중에는 외부로 요청을 보내지 않습니다. 원격 서버는 `ssh -L` 한 줄로 내 PC 브라우저에서 씁니다. |
 
-## 이렇게 씁니다
+## 이렇게 씁니다 (화면 전체 증강)
+
+![screen](docs/screen.png)
 
 1. **불러오기**: LeRobot 데이터셋 폴더(`meta/info.json`이 있는 폴더) 경로를 넣습니다. AV1 / H.264 / HEVC 영상 모두 읽습니다.
 2. **프리셋 고르기**: `Sim 기본` 또는 `Real 강하게`에서 시작합니다.
@@ -85,14 +120,15 @@ https://github.com/Seungtae451/Image_Augmentation_GUI/blob/main/AGENTS.md 읽고
 git clone https://github.com/Seungtae451/Image_Augmentation_GUI.git
 cd Image_Augmentation_GUI
 bash scripts/setup.sh        # 한 번만. 여러 번 실행해도 안전합니다. 마지막에 "selftest passed"가 나오면 성공
+bash scripts/download_models.sh   # GPU PC에서 객체 검출을 쓸 때만, 한 번
 bash scripts/run_gui.sh      # 브라우저에서 http://127.0.0.1:7862/ 이 열립니다
 ```
 
 - **원격 서버라면**: 내 PC에서 `ssh -N -L 7862:127.0.0.1:7862 <사용자>@<서버>`를 켜 두고 내 브라우저로 `http://localhost:7862/`를 엽니다.
 - **업데이트**: `git pull && bash scripts/setup.sh`
 - **GPU**: NVIDIA 드라이버가 있으면 `setup.sh`가 `.venv` 안에만 PyTorch를 설치합니다(약 3 GB, 이것만 PyPI나 사내 미러 필요). 실패해도 CPU로 동작합니다. 건너뛰려면 `SKIP_TORCH=1`.
-- **옷감 색/무늬 바꾸기 (선택, GPU)**: GPU PC에서 `setup.sh`가 패키지를 함께 설치합니다. 모델은 `bash scripts/download_models.sh`로 한 번 받습니다
-  (Hugging Face가 막혔으면 `HF_ENDPOINT=<미러>` 또는 다른 PC에서 받은 `models/` 폴더 복사). 사용법은 [매뉴얼 16장](docs/MANUAL.md#16-객체-색무늬-바꾸기-sam-2-마스크).
+- **객체 검출 (GPU)**: GPU PC에서 `setup.sh`가 패키지를 함께 설치합니다. 모델은 `bash scripts/download_models.sh`로 한 번 받습니다
+  (Hugging Face가 막혔으면 `HF_ENDPOINT=<미러>` 또는 다른 PC에서 받은 `models/` 폴더 복사, [매뉴얼 2.6](docs/MANUAL.md#26-객체-마스크-모델-선택)). 사용법은 [매뉴얼 16장](docs/MANUAL.md#16-객체-검출과-색무늬-바꾸기-sam-2-마스크).
 - **회사 네트워크**: Python 3.12가 없고 다운로드도 막혔다면 `sudo apt-get install -y python3.12`, 사내 미러는 `PYPI_MIRROR=...`, 사내 인증서는 `SSL_CERT_FILE=...`. 자세한 건 [매뉴얼 2.4](docs/MANUAL.md#24-회사-네트워크에서-설치할-때).
 
 ## 증강 방법 (논문 코드와 같은 순서)
@@ -135,7 +171,7 @@ CPU 4코어에서 640x480 3카메라 약 27 fps였고, GPU를 쓰면 증강이 �
 
 | 문서 | 내용 |
 |---|---|
-| [사용자 매뉴얼](docs/MANUAL.md) | 설치, 원격 서버에서 쓰기, 화면 구성, 증강별 설명, 저장 결과 형식, 문제 해결, FAQ |
+| [사용자 매뉴얼](docs/MANUAL.md) | 설치, 원격 서버에서 쓰기, 화면 구성, **객체 검출과 색/무늬 바꾸기(16장)**, 증강별 설명, 저장 결과 형식, 문제 해결, FAQ |
 | [AGENTS.md](AGENTS.md) | AI 에이전트가 혼자 설치·확인·실행할 수 있는 단계별 지침 |
 | [DESIGN.md](DESIGN.md) | 논문 코드와의 대응, 설계 결정, 남은 위험 (기여하려는 분용) |
 
@@ -155,7 +191,7 @@ Image_Augmentation_GUI/
 ├── wheels/                # numpy, av, pyarrow (cp312, x86_64) + tools/uv, SHA256SUMS
 ├── scripts/setup.sh, run_gui.sh, download_models.sh
 ├── models/                # (download_models.sh로 받음) SAM 2.1, Grounding DINO — git에는 없음
-├── docs/MANUAL.md
+├── docs/MANUAL.md, screen.png, objects.png
 ├── AGENTS.md
 └── DESIGN.md
 ```
