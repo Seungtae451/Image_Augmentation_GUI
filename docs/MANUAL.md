@@ -134,10 +134,22 @@ SAM=large bash scripts/download_models.sh       # 더 정확한 SAM (tiny / smal
 HF_ENDPOINT=https://<미러> bash scripts/download_models.sh   # Hugging Face 미러
 ```
 
-3. `CERTIFICATE_VERIFY_FAILED` / `LocalEntryNotFoundError` 가 나오면 회사 인증서 문제입니다. `.venv` 안의 새 `huggingface_hub` (1.x) 는
-   예전 `huggingface-cli` (pip 로 설치한 0.x) 와 인증서를 찾는 방식이 달라서, 예전 방식으로는 받아지던 네트워크에서도 실패할 수 있습니다.
-   - 스크립트는 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` 중 설정된 인증서를 쓰고, 그래도 실패하면 `.venv` 밖의
-     `huggingface-cli` / `hf` 가 있을 때 그것으로 다시 받습니다 (예전에 `pip install -U huggingface_hub` 로 설치한 것).
+3. **회사(사내망) 인증서**: 회사 네트워크는 모든 HTTPS 연결을 회사 CA 로 다시 서명하는 프록시를 거칩니다. 그 CA 는 보통
+   OS 인증서 저장소에 등록되어 있어서 `setup.sh` (uv, `UV_SYSTEM_CERTS=true`) 나 `pip` 는 되지만, `.venv` 안의 파이썬
+   HTTP 라이브러리는 기본으로 자기 인증서 묶음(certifi)만 믿기 때문에 `CERTIFICATE_VERIFY_FAILED` 가 납니다.
+   그래서 `download_models.sh` 는 받기 전에 **인증서를 자동으로 찾습니다**:
+   - 아래 순서로 후보를 하나씩 실제로 Hugging Face(또는 `HF_ENDPOINT`)에 접속해 보고, 처음 통과한 것을 씁니다 (`CA bundle: <경로>` 로 출력).
+     `SSL_CERT_FILE` → `REQUESTS_CA_BUNDLE` → `CURL_CA_BUNDLE` → `PIP_CERT` / pip 설정의 `cert` → git `http.sslCAInfo` →
+     OS 인증서 묶음 (`/etc/ssl/certs/ca-certificates.crt` 등) → 시스템 `python3` 의 certifi → `.venv` 의 certifi.
+   - 찾은 파일을 `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` 로 넘겨서, `.venv` 의 `huggingface_hub` 와
+     (실패 시 다시 받는) `.venv` 밖의 `huggingface-cli` / `hf` 가 같은 인증서를 씁니다.
+   - 예전 `huggingface-cli` (0.x) 처럼 일반 HTTPS 로 받습니다 (`HF_HUB_DISABLE_XET=1`). 새 버전의 Xet 방식은 다른 호스트
+     (`cas-bridge.xethub.hf.co`) 와 별도 TLS 구현을 써서 사내 프록시에서 막히기 쉽습니다. Xet 를 쓰려면 `HF_HUB_DISABLE_XET=0`.
+   - 어떤 후보도 통과하지 못하면, 프록시가 보여 주는 **인증서 발급자 이름**(예: 회사 CA 이름)을 출력하고 멈춥니다.
+     그 CA 파일을 IT 안내에서 받아 `SSL_CERT_FILE=/path/to/company-ca.pem bash scripts/download_models.sh` 로 실행하거나,
+     시스템에 한 번 등록합니다: `sudo cp company-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates`.
+     시스템 시계(`date`)가 틀려도 같은 오류가 납니다.
+   - `Cannot reach ... not a certificate` 가 나오면 인증서가 아니라 프록시/방화벽 문제입니다 (`HTTPS_PROXY` 설정, 미러, 또는 4번).
    - 직접 받아도 됩니다 (저장소 폴더에서, 예전에 쓰던 명령 그대로):
 
 ```bash
@@ -145,8 +157,6 @@ huggingface-cli download facebook/sam2.1-hiera-small --local-dir models/sam2.1-h
 huggingface-cli download IDEA-Research/grounding-dino-tiny --local-dir models/grounding-dino-tiny
 ```
 
-   - 인증서 파일을 알면: `SSL_CERT_FILE=/path/to/ca.pem bash scripts/download_models.sh`.
-     예전 `huggingface-cli` 가 쓰던 인증서 위치는 `python3 -c "import certifi; print(certifi.where())"` 로 확인할 수 있습니다.
 4. Hugging Face 가 막혀 있으면: 받을 수 있는 PC 에서 같은 저장소로 위 명령을 실행한 뒤, **`models/` 폴더를 통째로** 이 저장소에 복사합니다
    (`models/sam2.1-hiera-small/`, `models/grounding-dino-tiny/`). GUI 는 `models/` 의 로컬 파일만 읽고 인터넷에 접속하지 않습니다.
    다른 위치에 두었다면 `bash scripts/run_gui.sh --models-dir /경로/models`.
@@ -574,7 +584,8 @@ bash scripts/run_gui.sh --port 7863  # 또는 다른 포트 (SSH 터널도 같�
 | 메시지 / 증상 | 원인과 해결 |
 |---|---|
 | `SAM 2 패키지 없음` | PyTorch 가 없는 PC 이거나 설치 실패. GPU PC 에서 `bash scripts/setup.sh` 다시 실행 (2.6) |
-| 모델 다운로드 `CERTIFICATE_VERIFY_FAILED` / `LocalEntryNotFoundError` | 회사 인증서. 2.6 의 3번: `SSL_CERT_FILE=...` 또는 예전 `huggingface-cli download ... --local-dir models/...` 로 직접 받기 |
+| 모델 다운로드 `No CA bundle on this machine verifies ...` / `CERTIFICATE_VERIFY_FAILED` | 회사 인증서가 어디에도 없음. 출력된 발급자(issuer)의 CA 파일로 `SSL_CERT_FILE=... bash scripts/download_models.sh`, 또는 시스템에 등록 (2.6 의 3번) |
+| 모델 다운로드 `Cannot reach ... not a certificate` | 인증서가 아니라 프록시/방화벽. `HTTPS_PROXY`, `HF_ENDPOINT` 미러, 또는 `models/` 복사 (2.6) |
 | `SAM 2 모델 없음` / `텍스트 검출 모델 없음` | `bash scripts/download_models.sh` 또는 `models/` 복사 (2.6). 검출 모델이 없어도 클릭 지정은 가능 |
 | `'cloth' 을(를) 찾지 못했습니다` | 그 에피소드에서 물체를 못 찾음. 검출 기준(옆 숫자)을 0.25 정도로 낮추거나, 다른 단어 (`towel`, `shirt`, `fabric`), 또는 클릭으로 지정 |
 | 마스크가 엉뚱한 곳 / 로봇 팔까지 포함 | 클릭 지정에서 잘못 잡힌 곳을 **Shift+클릭** (여기는 아님) 하고 다시 추적. 텍스트는 `blue cloth` 처럼 구체적으로 |
