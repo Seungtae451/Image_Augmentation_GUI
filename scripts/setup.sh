@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup (Linux). Safe to re-run. Creates .venv (Python 3.12) with numpy, PyAV and pyarrow.
+# One-time setup (Linux). Safe to re-run. Creates .venv (Python 3.12) with numpy, PyAV, pyarrow (+ PyTorch if an NVIDIA GPU is present).
 #
 #   git clone https://github.com/Seungtae451/Image_Augmentation_GUI.git && cd Image_Augmentation_GUI
 #   bash scripts/setup.sh
@@ -96,8 +96,44 @@ else
  Internal CA:  SSL_CERT_FILE=/path/to/ca-bundle.pem bash scripts/setup.sh"
 fi
 
+say "PyTorch (optional: GPU augmentation)"
+# Augmentation runs on the GPU when PyTorch sees one (5-10x faster saving), else on the CPU with numpy as before.
+# PyTorch is ~3 GB with its CUDA libraries, so it is not in wheels/: it comes from PyPI or PYPI_MIRROR, into .venv only.
+# The system CUDA and the driver are never touched. SKIP_TORCH=1 skips it; AUG_CUDA=cu12 / cu13 forces a build.
+if [ "${SKIP_TORCH:-0}" = "1" ]; then
+  echo "SKIP_TORCH=1: CPU only."
+elif ! command -v nvidia-smi >/dev/null || ! nvidia-smi >/dev/null 2>&1; then
+  echo "No NVIDIA GPU / driver found: CPU only (install the driver, then re-run this script to add GPU support)."
+else
+  nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+  drv="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1 | cut -d. -f1)"
+  flavor="${AUG_CUDA:-}"
+  [ -z "$flavor" ] && { [ "${drv:-0}" -lt 580 ] && flavor=cu12 || flavor=cu13; }
+  # cu12: torch 2.10.0, the last PyPI build for CUDA 12 (12.8, driver >= 525). cu13: newest PyPI torch (driver >= 580).
+  if [ "$flavor" = "cu12" ]; then TORCH="torch==2.10.0"; else TORCH="torch"; fi
+  echo "Driver $drv -> $flavor ($TORCH)"
+  IDX=(); [ -n "$MIRROR" ] && IDX=(--index-url "$MIRROR")
+  if .venv/bin/python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)" 2>/dev/null \
+     && [ "$(cat .venv/.torch_flavor 2>/dev/null)" = "$flavor" ]; then
+    echo "PyTorch already installed."
+  elif echo "Installing PyTorch (about 3 GB download the first time)" && uv pip install "${IDX[@]}" "$TORCH"; then
+    echo "$flavor" > .venv/.torch_flavor
+  else
+    printf '\n\033[1;33m%s\033[0m\n' "PyTorch install failed (network?). The GUI still works on the CPU.
+ Retry later with:  bash scripts/setup.sh    (company mirror: PYPI_MIRROR=..., skip: SKIP_TORCH=1)"
+  fi
+fi
+
 say "Checks"
 .venv/bin/python -c "import numpy, av, pyarrow; print('numpy', numpy.__version__, '| av', av.__version__, '| pyarrow', pyarrow.__version__)"
+.venv/bin/python - <<'PY'
+try:
+    import torch
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+    print("torch", torch.__version__, "| GPU:", gpu or "not available -> augmentation on CPU")
+except Exception as exc:
+    print("torch not installed -> augmentation on CPU", f"({type(exc).__name__})" if not isinstance(exc, ImportError) else "")
+PY
 .venv/bin/python image_aug_gui/image_aug_gui.py --selftest
 
 say "Done. Start the GUI with:  bash scripts/run_gui.sh"

@@ -20,9 +20,13 @@ bash scripts/setup.sh
 ```
 
 필요한 패키지는 numpy, PyAV(영상 디코딩/인코딩, FFmpeg 포함), pyarrow 세 개뿐이며, **Linux x86_64 + Python 3.12용 휠이 저장소의 `wheels/`에 들어 있어
-PyPI에 접속하지 않고 설치됩니다** (SHA256 확인). 환경 도구 uv도 `wheels/tools/`에 들어 있습니다. GPU, CUDA, ffmpeg 설치는 필요 없습니다.
+PyPI에 접속하지 않고 설치됩니다** (SHA256 확인). 환경 도구 uv도 `wheels/tools/`에 들어 있습니다. ffmpeg와 시스템 CUDA는 필요 없습니다.
 
-`setup.sh`가 하는 일: 휠 SHA256 확인 → uv 준비 (없으면 `wheels/tools/`에서 풀기) → Python 3.12 찾기 → `.venv` 생성 → `wheels/`에서 오프라인 설치 → 자체 테스트.
+**GPU 사용 (선택)**: NVIDIA GPU가 있으면 `setup.sh`가 `.venv` 안에 PyTorch를 설치해 증강을 GPU에서 계산합니다 (저장이 훨씬 빨라짐).
+드라이버 580 미만이면 `torch==2.10.0`(CUDA 12.8), 이상이면 최신 torch(CUDA 13)를 PyPI(또는 `PYPI_MIRROR`)에서 받습니다 (약 3 GB, 이것만 인터넷 필요).
+GPU가 없거나 설치가 실패해도 CPU로 동작합니다. `SKIP_TORCH=1`로 생략, `AUG_CUDA=cu12|cu13`으로 강제. 화면 위쪽의 계산 장치 선택이나 `--device cpu|cuda:0`으로 바꿉니다.
+
+`setup.sh`가 하는 일: 휠 SHA256 확인 → uv 준비 (없으면 `wheels/tools/`에서 풀기) → Python 3.12 찾기 → `.venv` 생성 → `wheels/`에서 오프라인 설치 → (GPU가 있으면) PyTorch → 자체 테스트.
 
 ### 설치 문제 해결 (회사/연구실 네트워크)
 - **Python 3.12가 없고 다운로드도 막힌 경우** (uv는 Python을 인터넷에서 받음): `sudo apt-get install -y python3.12` (Ubuntu 24.04 기본 포함,
@@ -100,7 +104,8 @@ Image_Augmentation_GUI/
 ├── image_aug_gui/
 │   ├── image_aug_gui.py   # 서버 (127.0.0.1:7862), 명령줄 저장
 │   ├── page.html          # 화면
-│   ├── augment.py         # 증강 (numpy만 사용, 논문 코드 observation.py와 같은 연산/순서)
+│   ├── augment.py         # 증강 (numpy, 논문 코드 observation.py와 같은 연산/순서)
+│   ├── augment_torch.py   # 같은 증강의 GPU(PyTorch) 버전 (같은 랜덤 값, 결과 차이 ±1 단계)
 │   ├── dataset.py         # LeRobot v2.1/v3 읽기, 미리보기 디코딩, 저장 (멀티프로세스)
 │   └── selftest.py        # 가짜 v2.1/v3 데이터셋으로 전체 동작 확인 (setup.sh가 실행)
 ├── wheels/                # numpy, av, pyarrow (cp312, x86_64) + tools/uv, SHA256SUMS
@@ -110,5 +115,6 @@ Image_Augmentation_GUI/
 ```
 
 ## 성능
-640x480 한 프레임에 Real 프리셋 약 50~75 ms (CPU 한 코어). 저장은 영상 파일 단위로 프로세스를 나누고, 파일이 적으면(v3) 파일 안에서 스레드로 나눕니다.
-4코어에서 640x480 3카메라 약 27 fps (인코딩 포함).
+640x480 한 프레임: 디코딩 약 3 ms, 증강 CPU 약 60~90 ms (코어 1개), 인코딩 H.264 약 5 ms / AV1 약 13 ms. CPU 저장 시간의 80~90%가 증강입니다.
+GPU를 쓰면 증강이 몇 ms로 줄어 디코딩·인코딩이 속도를 정합니다. CPU 4코어에서는 640x480 3카메라 약 27 fps였습니다.
+저장은 영상 파일 단위로 프로세스를 나누고, 파일이 적으면(v3) 파일 안에서 스레드로 나눕니다.

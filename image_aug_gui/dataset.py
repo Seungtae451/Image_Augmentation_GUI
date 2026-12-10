@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 import augment
+import augment_torch
 
 TOP_CAMERA = re.compile(r"top|head|overhead|front|high|main|scene|global", re.I)
 WRIST_CAMERA = re.compile(r"wrist|hand|gripper", re.I)
@@ -215,6 +216,7 @@ def transcode_file(task):
     import av
     queue, stop = _WORKER.get("queue"), _WORKER.get("stop")
     cfg, fps, spans = task["cfg"], task["fps"], task["spans"]
+    augment_frame = augment_torch.get_augmenter(task.get("device", "cpu"))
     tmp = Path(task["out"] + ".tmp.mp4")
     tmp.parent.mkdir(parents=True, exist_ok=True)
     rate = Fraction(fps).limit_denominator(1001)
@@ -260,7 +262,7 @@ def transcode_file(task):
                 pts = max(int(round(t * rate)), last_pts + 1)
                 last_pts = pts
                 img = fr.to_ndarray(format="rgb24")
-                pending.append((pts, pool.submit(augment.augment_frame, img, cfg, task["variant"], ep,
+                pending.append((pts, pool.submit(augment_frame, img, cfg, task["variant"], ep,
                                                   task["cam_idx"], idx, task["is_top"])))
                 while len(pending) > 2 * threads:
                     emit(pending.popleft())
@@ -288,7 +290,7 @@ class Exporter:
         if self.stop_event is not None:
             self.stop_event.set()
 
-    def start(self, ds, cfg, out_root, variants, workers, codec, crf, top, overwrite=False):
+    def start(self, ds, cfg, out_root, variants, workers, codec, crf, top, overwrite=False, device="cpu"):
         if self.state["running"]:
             raise ValueError("이미 저장 중입니다.")
         out_root = Path(out_root).expanduser().resolve()
@@ -301,7 +303,8 @@ class Exporter:
         total = sum(ds.length(e) for e in ds.episodes) * len(ds.cams) * variants
         self.state = {"running": True, "done": 0, "total": total, "message": "준비 중", "error": None,
                       "outputs": [str(p) for p in names], "started": time.time()}
-        args = (ds, cfg, names, workers, codec, crf, top)
+        self.state["device"] = device
+        args = (ds, cfg, names, workers, codec, crf, top, device)
         threading.Thread(target=self._run, args=args, daemon=True).start()
 
     def run_blocking(self, *args, quiet=False, **kw):
@@ -319,7 +322,7 @@ class Exporter:
         if self.state["error"]:
             raise RuntimeError(self.state["error"])
 
-    def _run(self, ds, cfg, names, workers, codec, crf, top):
+    def _run(self, ds, cfg, names, workers, codec, crf, top, device):
         queue, self.stop_event = self.ctx.Queue(), self.ctx.Event()
         stop_drain = threading.Event()
 
@@ -350,13 +353,18 @@ class Exporter:
                     rel = Path(path).relative_to(ds.root)
                     tasks.append({"src": path, "out": str(partial / rel), "cfg": cfg, "fps": ds.fps, "spans": spans,
                                   "variant": v, "cam_idx": ds.cam_index(cam), "is_top": cam == top,
-                                  "encoder": enc[cam], "crf": crf})
+                                  "encoder": enc[cam], "crf": crf, "device": device})
             self.state["message"] = "영상 증강/인코딩 중"
             for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
                 os.environ[var] = "1"  # inherited by the worker processes: one thread each, the pool uses the cores
             procs = max(1, min(workers, len(tasks)))
+            threads = max(1, workers // procs)
+            if device != "cpu":
+                # GPU: every process holds its own CUDA context (~0.5 GB), and the GPU is fast enough that decoding and
+                # encoding on the CPU are the limit. A few processes, two threads each to overlap them with the GPU.
+                procs, threads = max(1, min(procs, 4)), 2
             for t in tasks:  # few big files (LeRobot v3): spread the remaining cores as threads inside each file
-                t["threads"] = max(1, workers // procs)
+                t["threads"] = threads
             from concurrent.futures import ProcessPoolExecutor, as_completed
             with ProcessPoolExecutor(max_workers=procs, mp_context=self.ctx,
                                      initializer=_init_worker, initargs=(queue, self.stop_event)) as pool:
@@ -365,7 +373,7 @@ class Exporter:
                     fut.result()
             for v, root in enumerate(names):
                 partial = Path(str(root) + ".partial")
-                self._finish_meta(ds, partial, cfg, v, enc, crf, top)
+                self._finish_meta(ds, partial, cfg, v, enc, crf, top, device)
                 if root.exists():
                     shutil.rmtree(root)
                 os.replace(partial, root)
@@ -381,7 +389,7 @@ class Exporter:
             self.state["running"] = False
 
     @staticmethod
-    def _finish_meta(ds, root, cfg, variant, enc, crf, top):
+    def _finish_meta(ds, root, cfg, variant, enc, crf, top, device):
         info_path = root / "meta" / "info.json"
         info = json.loads(info_path.read_text(encoding="utf-8"))
         names = {"libsvtav1": "av1", "libx264": "h264", "libx265": "hevc"}
@@ -392,7 +400,7 @@ class Exporter:
         tmp = info_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(info, indent=4, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, info_path)
-        record = {"source": str(ds.root), "variant": variant, "config": cfg, "top_camera": top,
+        record = {"source": str(ds.root), "variant": variant, "config": cfg, "top_camera": top, "device": device,
                   "operations": augment.enabled_ops(cfg), "encoders": enc, "crf": crf,
                   "reference": "Learning to Fold (LeHome Challenge 2026), IliaLarchenko/lehome_solution",
                   "created": time.strftime("%Y-%m-%d %H:%M:%S")}

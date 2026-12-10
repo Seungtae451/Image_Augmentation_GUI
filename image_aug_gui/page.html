@@ -24,6 +24,7 @@ header{display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px
 header h1{font-size:15px;margin:0 6px 0 0;letter-spacing:.2px;white-space:nowrap}
 header h1 b{color:var(--acc)}
 #path{flex:1;max-width:560px}
+#device{max-width:260px;font-size:13px}
 #toast{margin-left:auto;color:var(--mute);font-size:13px;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #toast.err{color:var(--bad)}#toast.good{color:var(--ok)}
 main{display:grid;grid-template-columns:230px minmax(0,1fr) 380px;min-height:0}
@@ -79,6 +80,7 @@ section.side{background:var(--panel);border-left:1px solid var(--line);overflow:
  <h1>Image <b>Augmentation</b></h1>
  <input id="path" placeholder="LeRobot 데이터셋 폴더 경로, 예: /data/fold_dataset" spellcheck="false">
  <button class="primary" id="loadbtn">불러오기</button>
+ <select id="device" title="증강 계산 장치 (미리보기와 저장 모두)"></select>
  <span id="toast"></span>
 </header>
 <main>
@@ -224,6 +226,7 @@ async function loadDataset(path){
 }
 function applyState(st){
   S.presets=st.presets; S.cfg=st.cfg; S.top=st.top;
+  $("device").innerHTML=st.devices.map(([id,label])=>`<option value="${esc(id)}" ${id===st.device?"selected":""}>${esc(label)}</option>`).join("");
   $("workers").max=st.cpus; if(!$("workers").dataset.touched) $("workers").value=Math.max(1,Math.floor(st.cpus/2));
   showJob(st.job);
   syncForm(); $("ops").textContent=st.ops.length?st.ops.length+"개 켜짐":"모두 꺼짐";
@@ -310,6 +313,10 @@ document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{ S.cfg.mode=b
 $("seed").addEventListener("change",()=>{ S.cfg.seed=Math.max(0,parseInt($("seed").value)||0); syncForm(); pushCfg(); });
 $("dice").onclick=()=>{ S.cfg.seed=Math.floor(Math.random()*1e6); syncForm(); pushCfg(); };
 $("top").onchange=()=>{ S.top=$("top").value; buildGrid(); pushCfg(); };
+$("device").onchange=async()=>{
+  try{ await api("/api/device",{device:$("device").value}); S.ver++; refresh(); toast("계산 장치: "+$("device").selectedOptions[0].text,"good"); }
+  catch(e){ toast(e.message,"err"); api("/api/state").then(st=>$("device").value=st.device); }
+};
 $("pv").onchange=refresh; $("pw").onchange=refresh;
 $("showorig").onchange=()=>{ buildGrid(); refresh(); };
 $("variants").addEventListener("input",fillPv);

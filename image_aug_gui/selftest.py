@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 import augment
+import augment_torch
 from dataset import Dataset, Exporter, FrameReader, encode_jpeg
 
 FPS = 15
@@ -104,7 +105,7 @@ def count_frames(path):
         return [float(f.pts * c.streams.video[0].time_base) for f in c.decode(video=0)]
 
 
-def check_dataset(root, label):
+def check_dataset(root, label, device="cpu"):
     ds = Dataset(root)
     assert ds.cams == CAMS and ds.top == CAMS[0], (ds.cams, ds.top)
     assert [ds.length(e) for e in sorted(ds.episodes)] == LENGTHS
@@ -121,7 +122,7 @@ def check_dataset(root, label):
     cfg = augment.clean_config({**augment.PRESETS["real"], "seed": 7, "mode": "episode"})
     out = Path(tempfile.mkdtemp()) / "out"
     job = Exporter()
-    job.run_blocking(ds, cfg, out, 2, 2, "same", 18, CAMS[0], quiet=True)
+    job.run_blocking(ds, cfg, out, 2, 2, "same", 18, CAMS[0], quiet=True, device=device)
     assert job.state["error"] is None and job.state["done"] == job.state["total"], job.state
     for v in range(2):
         aug = Dataset(out / f"aug_{v:02d}")
@@ -139,7 +140,7 @@ def check_dataset(root, label):
         ep, i = 1, 4
         path, off, _ = ds.video(ep, CAMS[0])
         r = FrameReader(path)
-        preview = augment.augment_frame(r.get(off + i / FPS, FPS), cfg, v, ep, 0, i, True)
+        preview = augment_torch.get_augmenter(device)(r.get(off + i / FPS, FPS), cfg, v, ep, 0, i, True)
         path2, off2, _ = aug.video(ep, CAMS[0])
         saved = FrameReader(path2).get(off2 + i / FPS, FPS)
         err = np.abs(preview.astype(float) - saved.astype(float)).mean()
@@ -195,6 +196,24 @@ def check_augment():
     print(f"  augment: identity, determinism, episode/frame modes, camera rules ok ({(time.time() - t) / 5 * 1000:.0f} ms per 640x480 frame, 'real' preset)")
 
 
+def check_torch():
+    """The torch path computes the same image as the numpy path (noise aside, which uses torch's generator)."""
+    worst = 0
+    for dev in ["torch-cpu"] + [d for d, _ in augment_torch.devices() if d.startswith("cuda")][:1]:
+        aug = augment_torch.get_augmenter(dev)
+        for name in ("sim", "real"):
+            cfg = augment.clean_config({**augment.PRESETS[name], "additive_noise_std": 0.0, "cam_dropout_prob": 0.0,
+                                        "mode": "frame", "hue": 0.05, "motion_blur_max_len": 9, "motion_blur_prob": 0.5,
+                                        "jpeg_proxy_scale": 0.5, "jpeg_proxy_prob": 0.5})
+            for k in range(12):
+                img = make_frame(k, 0)
+                a = augment.augment_frame(img, cfg, 0, 1, 0, k, True).astype(int)
+                b = aug(img, cfg, 0, 1, 0, k, True).astype(int)
+                worst = max(worst, np.abs(a - b).max())
+        assert worst <= 2, (dev, worst)
+        print(f"  torch ({dev}) == numpy within {worst} grey level(s)")
+
+
 def run():
     print("selftest")
     check_augment()
@@ -206,4 +225,11 @@ def run():
         check_dataset(tmp / "v21", "LeRobot v2.1 (h264)")
         make_v3(tmp / "v3av1", codec="libsvtav1")
         check_dataset(tmp / "v3av1", "LeRobot v3 (AV1)")
+        if augment_torch.torch_available():
+            check_torch()
+            gpu = [d for d, _ in augment_torch.devices() if d.startswith("cuda")]
+            for dev in (gpu[:1] or ["torch-cpu"]):
+                check_dataset(tmp / "v3", f"LeRobot v3 (h264) on {dev}", device=dev)
+        else:
+            print("  PyTorch not installed: GPU path skipped (CPU path only)")
     print("selftest passed")
