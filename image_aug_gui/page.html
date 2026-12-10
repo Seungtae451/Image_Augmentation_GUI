@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Image Augmentation GUI</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0d1117;--panel:#141922;--panel2:#1a212c;--line:#252d3a;--text:#e7ebf1;--mute:#8793a6;--acc:#5b9dff;
+--ok:#3fb68b;--warn:#e5a93d;--bad:#ef6a6a;--r:10px;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;transition:.12s}
+button:hover:not(:disabled){border-color:#3a475a;background:#212a37}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--acc);border-color:var(--acc);color:#06101f;font-weight:600}
+button.primary:hover:not(:disabled){background:#7ab0ff;border-color:#7ab0ff}
+button.on{background:#233654;border-color:var(--acc);color:#cfe1ff}
+input,select{background:#0f141b;border:1px solid var(--line);border-radius:8px;padding:5px 8px;min-width:0}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:-1px}
+input[type=range]{padding:0;border:0;background:none;accent-color:var(--acc)}
+input[type=checkbox]{accent-color:var(--acc)}
+.mono{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+#app{display:grid;grid-template-rows:54px 1fr;height:100%}
+header{display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:15px;margin:0 6px 0 0;letter-spacing:.2px;white-space:nowrap}
+header h1 b{color:var(--acc)}
+#path{flex:1;max-width:560px}
+#toast{margin-left:auto;color:var(--mute);font-size:13px;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#toast.err{color:var(--bad)}#toast.good{color:var(--ok)}
+main{display:grid;grid-template-columns:230px minmax(0,1fr) 380px;min-height:0}
+aside{background:var(--panel);border-right:1px solid var(--line);min-height:0;display:flex;flex-direction:column}
+section.side{background:var(--panel);border-left:1px solid var(--line);overflow:auto;min-height:0}
+.h{padding:12px 14px 8px;font-size:11px;letter-spacing:.9px;text-transform:uppercase;color:var(--mute);display:flex;align-items:center;justify-content:space-between;gap:8px}
+#meta{padding:0 14px 10px;font-size:12px;color:var(--mute)}
+#eps{overflow-y:auto;flex:1;padding:0 8px 10px}
+.ep{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:7px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.ep:hover{background:var(--panel2)}.ep.on{background:#1d2a41;border-color:#2c4a7a}
+.ep .n{font-weight:600}.ep .t{font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;grid-column:1/-1}
+.ep .len{font-size:12px;color:var(--mute)}
+#center{display:flex;flex-direction:column;min-width:0;min-height:0;padding:14px 16px;gap:10px}
+#grid{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));align-content:start;gap:10px}
+.cam{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px 10px 10px}
+.cam .title{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--mute);margin-bottom:6px}
+.cam .title b{color:var(--text);font-weight:600}
+.tag{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line)}
+.tag.top{border-color:var(--acc);color:#cfe1ff}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pair.single{grid-template-columns:1fr}
+.pair figure{margin:0;position:relative;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line);min-height:60px}
+.pair img{display:block;width:100%;height:auto;max-height:36vh;object-fit:contain;margin:auto}
+.pair figcaption{position:absolute;left:6px;top:6px;font-size:11px;background:#000a;padding:1px 7px;border-radius:99px}
+#empty{flex:1;display:grid;place-items:center;text-align:center;color:var(--mute);padding:30px}
+#empty h2{color:var(--text);font-weight:600;margin:0 0 6px}
+.bar{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px 12px}
+.bar input[type=range]{flex:1}
+.box{padding:0 14px 12px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.row>label{font-size:12px;color:var(--mute)}
+.grp{border:1px solid var(--line);border-radius:9px;background:var(--panel2);padding:8px 10px}
+.grp>.gh{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;font-size:13px}
+.grp>.gh small{font-weight:400;color:var(--mute);font-size:11px;margin-left:auto}
+.grp.off{opacity:.62}.grp.off .fields{display:none}
+.fields{margin-top:6px;display:flex;flex-direction:column;gap:5px}
+.f{display:grid;grid-template-columns:110px 1fr 62px;gap:8px;align-items:center;font-size:12px;color:var(--mute)}
+.f input[type=number]{padding:3px 5px;width:100%}
+.f.chk{grid-template-columns:1fr}
+.f.chk label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.note{font-size:11px;color:var(--mute);line-height:1.4}
+#ops{font-size:12px;color:var(--mute)}
+.prog{height:8px;background:#0f141b;border:1px solid var(--line);border-radius:99px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+#jobmsg{font-size:12px;color:var(--mute);word-break:break-all}
+#jobmsg.err{color:var(--bad)}#jobmsg.good{color:var(--ok)}
+.save{padding:12px 14px 16px;display:flex;flex-direction:column;gap:8px}
+.save .f{grid-template-columns:110px 1fr}
+@media(max-width:1200px){main{grid-template-columns:200px minmax(0,1fr) 340px}}
+</style></head>
+<body><div id="app">
+<header>
+ <h1>Image <b>Augmentation</b></h1>
+ <input id="path" placeholder="LeRobot 데이터셋 폴더 경로, 예: /data/fold_dataset" spellcheck="false">
+ <button class="primary" id="loadbtn">불러오기</button>
+ <span id="toast"></span>
+</header>
+<main>
+ <aside>
+  <div class="h">에피소드 <span id="epcount"></span></div>
+  <div id="meta"></div>
+  <div id="eps"></div>
+ </aside>
+ <div id="center">
+  <div id="empty"><div><h2>데이터셋을 불러오세요</h2>LeRobot v2.1 / v3 데이터셋 폴더(<span class="mono">meta/info.json</span>이 있는 폴더) 경로를 위에 입력합니다.<br>
+   오른쪽에서 증강 방법과 값을 고르면 원본과 증강 결과를 나란히 미리 봅니다.</div></div>
+  <div id="grid" hidden></div>
+  <div class="bar" id="player" hidden>
+   <button id="play" title="재생 / 정지 (Space)">▶</button>
+   <input type="range" id="scrub" min="0" max="0" value="0">
+   <span class="mono" id="fr">0 / 0</span>
+   <label class="row" style="font-size:12px;color:var(--mute)"><input type="checkbox" id="showorig" checked>원본도 보기</label>
+   <select id="pw" title="미리보기 크기"><option value="480">작게</option><option value="720" selected>보통</option><option value="0">원본 크기</option></select>
+  </div>
+ </div>
+ <section class="side">
+  <div class="h">프리셋 (논문 설정)</div>
+  <div class="box">
+   <div class="row" id="presets">
+    <button data-p="off">끄기</button>
+    <button data-p="sim" title="TrainAugmentationConfig 기본값: 시뮬레이션 라운드에서 항상 켜 둔 가벼운 증강">Sim 기본</button>
+    <button data-p="real" title="configs/train_real_bc.yaml: sim-to-real 라운드의 강한 증강">Real 강하게</button>
+   </div>
+   <div class="note">Learning to Fold (LeHome Challenge 2026) 공식 코드의 값입니다. 프리셋을 고른 뒤 아래에서 값을 바꿀 수 있습니다.</div>
+  </div>
+  <div class="h">랜덤 방식</div>
+  <div class="box">
+   <div class="row">
+    <button data-mode="episode" title="에피소드와 카메라마다 한 번 뽑아 영상 전체에 같은 증강 (영상이 흔들리지 않음)">에피소드마다 고정</button>
+    <button data-mode="frame" title="프레임마다 새로 뽑음 (학습 때 실제 방식, 영상은 깜빡임)">프레임마다</button>
+   </div>
+   <div class="row"><label>seed</label><input type="number" id="seed" min="0" style="width:110px"><button id="dice" title="새 seed">🎲</button>
+    <label style="margin-left:auto">미리보기</label><select id="pv" title="저장될 aug_0N 중 어느 것을 미리 볼지"></select></div>
+   <div class="row"><label>Top 카메라</label><select id="top" style="flex:1"></select></div>
+   <div class="note">Top 카메라에만: crop/rotate(전체 카메라 옵션 있음), 모션 블러. 카메라 드롭아웃은 Top 카메라에는 적용하지 않습니다.</div>
+  </div>
+  <div class="h">증강 방법 <span id="ops"></span></div>
+  <div class="box" id="groups"></div>
+  <div class="h">증강 영상 저장</div>
+  <div class="save">
+   <div class="f"><span>출력 폴더</span><input id="out" spellcheck="false"></div>
+   <div class="f"><span>변형 개수</span><input type="number" id="variants" min="1" max="100" value="1"></div>
+   <div class="f"><span>코덱</span><select id="codec"><option value="same">원본과 같게</option><option value="h264">H.264</option><option value="av1">AV1 (SVT)</option><option value="hevc">HEVC</option></select></div>
+   <div class="f"><span>화질 (CRF)</span><input type="number" id="crf" min="0" max="51" value="30"></div>
+   <div class="f"><span>동시 작업 수</span><input type="number" id="workers" min="1" value="4"></div>
+   <label class="row" style="font-size:12px;color:var(--mute)"><input type="checkbox" id="overwrite">같은 이름 폴더가 있으면 덮어쓰기</label>
+   <div class="note">결과: <span class="mono">출력 폴더/aug_00</span>, <span class="mono">aug_01</span> … 각각 완전한 LeRobot 데이터셋입니다 (meta, data는 그대로 복사, 영상만 증강). 설정은 <span class="mono">meta/augmentation.json</span>에 기록됩니다. 미리보기 변형 N = aug_0N 결과와 같습니다.</div>
+   <div class="row"><button class="primary" id="savebtn" style="flex:1">증강 영상 저장</button><button id="stopbtn" disabled>중지</button></div>
+   <div class="prog"><i id="progbar"></i></div>
+   <div id="jobmsg"></div>
+   <div class="row"><button id="cfgsave">설정 JSON 저장</button><button id="cfgload">설정 JSON 불러오기</button><input type="file" id="cfgfile" accept=".json" hidden></div>
+  </div>
+ </section>
+</main>
+</div>
+<script>
+const GROUPS = [
+ {name:"색상 지터 (Color jitter)", note:"모든 카메라", on:c=>c.brightness>0||c.contrast>0||c.saturation>0||c.hue>0,
+  off:{brightness:0,contrast:0,saturation:0,hue:0}, def:{brightness:.25,contrast:.3,saturation:.3,hue:.03}, fields:[
+  ["brightness","밝기 ±",0,.95,.01],["contrast","대비 ±",0,.95,.01],["saturation","채도 ±",0,.95,.01],["hue","색조 ±",0,.5,.005],
+  ["color_prob","적용 확률",0,1,.05],["per_camera_color","카메라마다 따로 뽑기 (실제 카메라는 센서가 다름)"]]},
+ {name:"감마 (Gamma)", note:"γ ~ U(1−r, 1+r)", on:c=>c.gamma_range>0, off:{gamma_range:0}, def:{gamma_range:.1}, fields:[["gamma_range","범위 r",0,.9,.01]]},
+ {name:"채널별 게인 (색온도)", note:"RGB 각각 × U(1−r, 1+r)", on:c=>c.per_channel_gain>0, off:{per_channel_gain:0}, def:{per_channel_gain:.1}, fields:[["per_channel_gain","범위 r",0,.9,.01]]},
+ {name:"가우시안 블러", note:"σ는 224px 기준", on:c=>c.gauss_blur_prob>0, off:{gauss_blur_prob:0}, def:{gauss_blur_sigma:.8,gauss_blur_prob:.3}, fields:[["gauss_blur_sigma","σ (224px)",.1,10,.1],["gauss_blur_prob","적용 확률",0,1,.05]]},
+ {name:"센서 노이즈", note:"가우시안, 매 프레임 새로", on:c=>c.additive_noise_std>0, off:{additive_noise_std:0}, def:{additive_noise_std:.012}, fields:[["additive_noise_std","표준편차 (0~1)",0,.2,.001]]},
+ {name:"Crop + 회전", note:"Top 카메라", on:c=>c.top_crop_frac<1||c.top_rotate_deg>0, off:{top_crop_frac:1,top_rotate_deg:0}, def:{top_crop_frac:.92,top_rotate_deg:3}, fields:[
+  ["top_crop_frac","crop 비율",.5,1,.01],["top_rotate_deg","회전 ±도",0,45,.5],["geo_all_cameras","모든 카메라에 적용 (손목 카메라 마운트도 흔들림)"]]},
+ {name:"줌 + 이동", note:"모든 카메라", on:c=>c.zoom_range>0||c.translate_px>0, off:{zoom_range:0,translate_px:0}, def:{zoom_range:.05,translate_px:10}, fields:[
+  ["zoom_range","줌 ±",0,.5,.01],["translate_px","이동 ±px (224px)",0,60,1]]},
+ {name:"모션 블러", note:"Top 카메라", on:c=>c.motion_blur_max_len>0&&c.motion_blur_prob>0, off:{motion_blur_prob:0}, def:{motion_blur_max_len:9,motion_blur_prob:.3}, fields:[
+  ["motion_blur_max_len","최대 길이 (224px)",0,31,1],["motion_blur_prob","적용 확률",0,1,.05]]},
+ {name:"JPEG 근사 (해상도 왕복)", note:"축소 후 확대", on:c=>c.jpeg_proxy_scale<1&&c.jpeg_proxy_prob>0, off:{jpeg_proxy_prob:0}, def:{jpeg_proxy_scale:.5,jpeg_proxy_prob:.3}, fields:[
+  ["jpeg_proxy_scale","축소 비율",.1,1,.05],["jpeg_proxy_prob","적용 확률",0,1,.05]]},
+ {name:"Cutout (사각형 지우기)", note:"회색 사각형 1개", on:c=>c.cutout_prob>0&&c.cutout_max_area>0, off:{cutout_prob:0}, def:{cutout_prob:.3,cutout_max_area:.1}, fields:[
+  ["cutout_prob","적용 확률",0,1,.05],["cutout_max_area","최대 면적 비율",0,.9,.01]]},
+ {name:"카메라 드롭아웃", note:"Top 제외, 화면 전체 회색", on:c=>c.cam_dropout_prob>0, off:{cam_dropout_prob:0}, def:{cam_dropout_prob:.05}, fields:[["cam_dropout_prob","확률",0,1,.01]]},
+];
+const S = {ds:null, cfg:null, presets:{}, top:null, ep:null, i:0, playing:false, lastOn:{}, cfgTimer:null, ver:0};
+const $ = id => document.getElementById(id);
+function toast(msg, kind=""){ const t=$("toast"); t.textContent=msg; t.className=kind; }
+async function api(path, body){
+  const r = await fetch(path, body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j = await r.json(); if(!r.ok||j.error) throw new Error(j.error||r.statusText); return j;
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function buildGroups(){
+  const box=$("groups"); box.innerHTML="";
+  GROUPS.forEach((g,gi)=>{
+    const d=document.createElement("div"); d.className="grp"; d.dataset.g=gi;
+    d.innerHTML=`<div class="gh"><input type="checkbox"> ${esc(g.name)}<small>${esc(g.note)}</small></div><div class="fields"></div>`;
+    const fields=d.querySelector(".fields");
+    g.fields.forEach(f=>{
+      const [key,label,lo,hi,step]=f; const row=document.createElement("div");
+      if(lo===undefined){ row.className="f chk"; row.innerHTML=`<label><input type="checkbox" data-k="${key}">${esc(label)}</label>`; }
+      else { row.className="f"; row.innerHTML=`<span>${esc(label)}</span><input type="range" min="${lo}" max="${hi}" step="${step}" data-k="${key}"><input type="number" min="${lo}" max="${hi}" step="${step}" data-k="${key}">`; }
+      fields.appendChild(row);
+    });
+    d.querySelector(".gh").addEventListener("click", e=>{
+      const cb=d.querySelector(".gh input"); if(e.target!==cb) cb.checked=!cb.checked;
+      if(cb.checked){ // restore the last values, else the "real" preset values, for this group
+        Object.assign(S.cfg, S.lastOn[gi]||{});
+        if(!g.on(S.cfg)) Object.assign(S.cfg, g.def);
+      } else { S.lastOn[gi]=Object.fromEntries(Object.keys(g.off).concat(g.fields.map(f=>f[0])).map(k=>[k,S.cfg[k]])); Object.assign(S.cfg,g.off); }
+      syncForm(); pushCfg();
+    });
+    fields.addEventListener("input", e=>{
+      const k=e.target.dataset.k; if(!k) return;
+      S.cfg[k]= e.target.type==="checkbox"? e.target.checked : Number(e.target.value);
+      syncForm(e.target); pushCfg();
+    });
+    box.appendChild(d);
+  });
+}
+function syncForm(except){
+  const c=S.cfg; if(!c) return;
+  document.querySelectorAll("#groups [data-k]").forEach(el=>{
+    if(el===except) return; const v=c[el.dataset.k];
+    if(el.type==="checkbox") el.checked=!!v; else el.value=v;
+  });
+  document.querySelectorAll(".grp").forEach(d=>{ const on=GROUPS[d.dataset.g].on(c); d.classList.toggle("off",!on); d.querySelector(".gh input").checked=on; });
+  document.querySelectorAll("[data-mode]").forEach(b=>b.classList.toggle("on", b.dataset.mode===c.mode));
+  document.querySelectorAll("[data-p]").forEach(b=>{ const p=S.presets[b.dataset.p]; b.classList.toggle("on", p && Object.keys(p).every(k=>k==="seed"||k==="mode"||p[k]===c[k])); });
+  if(document.activeElement!==$("seed")) $("seed").value=c.seed;
+}
+function pushCfg(){
+  clearTimeout(S.cfgTimer);
+  S.cfgTimer=setTimeout(async()=>{
+    try{ const r=await api("/api/config",{cfg:S.cfg, top:S.top}); S.ver++; S.cfg=r.cfg; syncForm(document.activeElement); $("ops").textContent=r.ops.length?r.ops.length+"개 켜짐":"모두 꺼짐"; refresh(); }
+    catch(e){ toast(e.message,"err"); }
+  },120);
+}
+
+async function loadDataset(path){
+  toast("불러오는 중…");
+  try{ applyState(await api("/api/load",{path})); toast("불러옴: "+S.ds.root,"good"); }
+  catch(e){ toast(e.message,"err"); }
+}
+function applyState(st){
+  S.presets=st.presets; S.cfg=st.cfg; S.top=st.top;
+  $("workers").max=st.cpus; if(!$("workers").dataset.touched) $("workers").value=Math.max(1,Math.floor(st.cpus/2));
+  showJob(st.job);
+  syncForm(); $("ops").textContent=st.ops.length?st.ops.length+"개 켜짐":"모두 꺼짐";
+  if(!st.dataset) return;
+  S.ds=st.dataset; $("path").value=S.ds.root; if(!$("out").dataset.touched) $("out").value=st.default_out;
+  $("meta").innerHTML=`LeRobot ${esc(S.ds.version)} · ${S.ds.fps} fps<br>카메라 ${S.ds.cams.length}개: ${S.ds.cams.map(c=>esc(c.replace("observation.images.",""))+" ("+esc(S.ds.codecs[c])+")").join(", ")}`;
+  $("epcount").textContent=S.ds.episodes.length;
+  $("top").innerHTML=S.ds.cams.map(c=>`<option ${c===S.top?"selected":""}>${esc(c)}</option>`).join("");
+  const eps=$("eps"); eps.innerHTML="";
+  S.ds.episodes.forEach(e=>{
+    const d=document.createElement("div"); d.className="ep"; d.dataset.ep=e.ep;
+    d.innerHTML=`<span class="n">에피소드 ${e.ep}</span><span class="len mono">${(e.length/S.ds.fps).toFixed(1)}s</span>${e.task?`<span class="t">${esc(e.task)}</span>`:""}`;
+    d.onclick=()=>selectEp(e.ep); eps.appendChild(d);
+  });
+  $("empty").hidden=true; $("grid").hidden=false; $("player").hidden=false;
+  buildGrid(); selectEp(S.ds.episodes[0].ep);
+}
+function buildGrid(){
+  const g=$("grid"); g.innerHTML="";
+  const both=$("showorig").checked;
+  S.ds.cams.forEach(c=>{
+    const d=document.createElement("div"); d.className="cam"; d.dataset.cam=c;
+    d.innerHTML=`<div class="title"><b>${esc(c)}</b>${c===S.top?'<span class="tag top">Top</span>':""}</div>
+      <div class="pair ${both?"":"single"}">${both?`<figure><figcaption>원본</figcaption><img data-aug="0"></figure>`:""}<figure><figcaption>증강</figcaption><img data-aug="1"></figure></div>`;
+    g.appendChild(d);
+  });
+}
+function selectEp(ep){
+  S.ep=ep; S.i=0;
+  document.querySelectorAll(".ep").forEach(d=>d.classList.toggle("on", +d.dataset.ep===ep));
+  const e=S.ds.episodes.find(x=>x.ep===ep); $("scrub").max=e.length-1; $("scrub").value=0; refresh();
+}
+function frameUrl(cam, aug){
+  return `/api/frame?ep=${S.ep}&cam=${encodeURIComponent(cam)}&i=${S.i}&aug=${aug}&v=${$("pv").value||0}&w=${$("pw").value}&k=${S.ver}`;
+}
+function refresh(){
+  if(!S.ds||S.ep===null) return Promise.resolve();
+  const e=S.ds.episodes.find(x=>x.ep===S.ep);
+  $("fr").textContent=`${S.i} / ${e.length-1}  (${(S.i/S.ds.fps).toFixed(2)}s)`; $("scrub").value=S.i;
+  const loads=[];
+  document.querySelectorAll("#grid img").forEach(img=>{
+    const url=frameUrl(img.closest(".cam").dataset.cam, img.dataset.aug);
+    if(img.getAttribute("src")===url) return;
+    loads.push(new Promise(res=>{ img.onload=res; img.onerror=()=>{ res(); }; }));
+    img.src=url;
+  });
+  return Promise.all(loads);
+}
+async function play(){
+  if(S.playing){ S.playing=false; $("play").textContent="▶"; return; }
+  S.playing=true; $("play").textContent="❚❚";
+  const e=S.ds.episodes.find(x=>x.ep===S.ep); if(S.i>=e.length-1) S.i=0;
+  let t0=performance.now(), i0=S.i;
+  while(S.playing){
+    await refresh();
+    const want=i0+Math.floor((performance.now()-t0)/1000*S.ds.fps);
+    S.i=Math.max(S.i+1,want);
+    if(S.i>=e.length){ S.i=e.length-1; await refresh(); break; }
+  }
+  S.playing=false; $("play").textContent="▶";
+}
+
+function showJob(j){
+  const run=j.running; $("savebtn").disabled=run; $("stopbtn").disabled=!run;
+  $("progbar").style.width=(j.total?Math.min(100,100*j.done/j.total):0)+"%";
+  const m=$("jobmsg");
+  if(run){
+    const el=(Date.now()/1000-j.started), rate=j.done/Math.max(el,1), left=rate>0?(j.total-j.done)/rate:0;
+    m.className=""; m.textContent=`${j.message} · ${j.done}/${j.total} 프레임 · ${rate.toFixed(0)} fps · 남은 시간 약 ${fmt(left)}`;
+  } else if(j.error){ m.className="err"; m.textContent=j.error; }
+  else if(j.message==="완료"){ m.className="good"; m.innerHTML="저장 완료:<br>"+j.outputs.map(esc).join("<br>"); }
+  else { m.className=""; m.textContent=""; }
+  return run;
+}
+function fmt(s){ s=Math.round(s); return s>=3600?`${Math.floor(s/3600)}시간 ${Math.floor(s%3600/60)}분`:s>=60?`${Math.floor(s/60)}분 ${s%60}초`:`${s}초`; }
+async function poll(){ try{ if(showJob(await api("/api/job"))) setTimeout(poll,1000); }catch(e){ setTimeout(poll,2000); } }
+function fillPv(){ const n=Math.max(1,Math.min(100,+$("variants").value||1)); const cur=$("pv").value;
+  $("pv").innerHTML=Array.from({length:n},(_,k)=>`<option value="${k}">aug_${String(k).padStart(2,"0")}</option>`).join(""); $("pv").value=(cur!==""&&+cur<n)?cur:"0"; }
+
+$("loadbtn").onclick=()=>loadDataset($("path").value.trim());
+$("path").addEventListener("keydown",e=>{ if(e.key==="Enter") loadDataset($("path").value.trim()); });
+document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{ const seed=S.cfg.seed, mode=S.cfg.mode; S.cfg={...S.presets[b.dataset.p],seed,mode}; S.lastOn={}; syncForm(); pushCfg(); });
+document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{ S.cfg.mode=b.dataset.mode; syncForm(); pushCfg(); });
+$("seed").addEventListener("change",()=>{ S.cfg.seed=Math.max(0,parseInt($("seed").value)||0); syncForm(); pushCfg(); });
+$("dice").onclick=()=>{ S.cfg.seed=Math.floor(Math.random()*1e6); syncForm(); pushCfg(); };
+$("top").onchange=()=>{ S.top=$("top").value; buildGrid(); pushCfg(); };
+$("pv").onchange=refresh; $("pw").onchange=refresh;
+$("showorig").onchange=()=>{ buildGrid(); refresh(); };
+$("variants").addEventListener("input",fillPv);
+$("out").addEventListener("input",()=>$("out").dataset.touched=1);
+$("workers").addEventListener("input",()=>$("workers").dataset.touched=1);
+$("scrub").addEventListener("input",()=>{ S.i=+$("scrub").value; refresh(); });
+$("play").onclick=play;
+document.addEventListener("keydown",e=>{
+  if(!S.ds||["INPUT","SELECT"].includes(e.target.tagName)) return;
+  const e2=S.ds.episodes.find(x=>x.ep===S.ep);
+  if(e.key===" "){ e.preventDefault(); play(); }
+  else if(e.key==="ArrowRight"){ S.i=Math.min(e2.length-1,S.i+(e.shiftKey?10:1)); refresh(); }
+  else if(e.key==="ArrowLeft"){ S.i=Math.max(0,S.i-(e.shiftKey?10:1)); refresh(); }
+});
+$("savebtn").onclick=async()=>{
+  try{ showJob(await api("/api/export",{out:$("out").value.trim(),variants:+$("variants").value,workers:+$("workers").value,
+        codec:$("codec").value,crf:+$("crf").value,overwrite:$("overwrite").checked})); poll(); }
+  catch(e){ $("jobmsg").className="err"; $("jobmsg").textContent=e.message; }
+};
+$("stopbtn").onclick=()=>api("/api/stop",{}).catch(()=>{});
+$("cfgsave").onclick=()=>{
+  const blob=new Blob([JSON.stringify({cfg:S.cfg,top:S.top},null,2)],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="augmentation_config.json"; a.click();
+};
+$("cfgload").onclick=()=>$("cfgfile").click();
+$("cfgfile").onchange=async()=>{
+  const f=$("cfgfile").files[0]; if(!f) return;
+  try{ const j=JSON.parse(await f.text()); S.cfg={...S.presets.off,...(j.cfg||j)}; if(j.top&&S.ds&&S.ds.cams.includes(j.top)){ S.top=j.top; $("top").value=j.top; buildGrid(); }
+       syncForm(); pushCfg(); toast("설정을 불러왔습니다","good"); }
+  catch(e){ toast("설정 파일을 읽을 수 없습니다: "+e.message,"err"); }
+  $("cfgfile").value="";
+};
+
+buildGroups(); fillPv();
+api("/api/state").then(st=>{ applyState(st); if(st.job.running) poll(); }).catch(e=>toast(e.message,"err"));
+</script>
+</body></html>
