@@ -130,6 +130,7 @@ bash scripts/run_gui.sh      # 브라우저에서 http://127.0.0.1:7862/ 이 열
 - **객체 검출 (GPU)**: GPU PC에서 `setup.sh`가 패키지를 함께 설치합니다. 모델은 `bash scripts/download_models.sh`로 한 번 받습니다
   (Hugging Face가 막혔으면 `HF_ENDPOINT=<미러>` 또는 다른 PC에서 받은 `models/` 폴더 복사, [매뉴얼 2.6](docs/MANUAL.md#26-객체-마스크-모델-선택)). 사용법은 [매뉴얼 16장](docs/MANUAL.md#16-객체-검출과-색무늬-바꾸기-sam-2-마스크).
 - **회사 네트워크**: Python 3.12가 없고 다운로드도 막혔다면 `sudo apt-get install -y python3.12`, 사내 미러는 `PYPI_MIRROR=...`, 사내 인증서는 `SSL_CERT_FILE=...`. 자세한 건 [매뉴얼 2.4](docs/MANUAL.md#24-회사-네트워크에서-설치할-때).
+  `download_models.sh`는 사내 인증서(CA)를 자동으로 찾아 쓰고 Xet 없이 일반 HTTPS로 받습니다. 그래도 실패하면 출력된 인증서 발급자를 보고 `SSL_CERT_FILE=<CA 파일>`을 지정하세요 ([매뉴얼 14장](docs/MANUAL.md#14-문제-해결)).
 
 ## 증강 방법 (논문 코드와 같은 순서)
 
